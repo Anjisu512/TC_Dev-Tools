@@ -39,6 +39,10 @@
         <span class="tab-icon"><svg class="tab-svg" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.6"/><path d="M10.4 10.4 14 14"/></svg></span>
         <span class="tab-label">Find Object</span>
       </button>
+      <button class="tab-btn" data-tab="xrt-viewer" title="현재 페이지의 XRT 보기·수정">
+        <span class="tab-icon"><svg class="tab-svg" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2.5h8.5L19 7v13.5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-17a1 1 0 0 1 1-1z"/><path d="M14.5 2.5V7H19"/><path d="M8 11h8"/><path d="M8 14h8"/><path d="M8 17h5"/></svg></span>
+        <span class="tab-label">XRT Viewer</span>
+      </button>
     </nav>
 
     <!-- 탭별 콘텐츠 -->
@@ -85,6 +89,27 @@
         </div>
         <div id="ctxDock" class="pop-dock">
           <div id="ctxChips" class="pop-chips"></div>
+        </div>
+      </div>
+
+      <!-- XRT Viewer: 현재 페이지 ctx 의 xrt 를 읽고 수정·적용 -->
+      <div id="xrt-viewer" class="tab-pane">
+        <div class="xrt-wrap">
+          <div class="xrt-toolbar">
+            <button type="button" class="card-btn" id="xrtLoad" title="페이지에서 XRT 다시 읽기">불러오기</button>
+            <button type="button" class="card-btn" id="xrtRevert" title="불러온 원본으로 되돌리기" disabled>되돌리기</button>
+            <button type="button" class="card-btn" id="xrtValidate" title="형식(XML 또는 JSON) 검사">검사</button>
+            <button type="button" class="card-btn" id="xrtCopy" title="편집 영역 내용 복사">복사</button>
+            <button type="button" class="card-btn is-primary" id="xrtApply" title="수정한 XRT 를 페이지 ctx 에 적용" disabled>적용</button>
+          </div>
+          <div class="xrt-meta">
+            <span id="xrtKind" class="xrt-kind">-</span>
+            <span id="xrtDirty" class="xrt-dirty" hidden>수정됨</span>
+          </div>
+          <textarea id="xrtEditor" class="xrt-editor" spellcheck="false" aria-label="XRT 편집 영역" placeholder="페이지에 XRT 가 없거나 아직 읽지 않았습니다. 불러오기를 누르세요."></textarea>
+          <footer class="xrt-status">
+            <span id="xrtMsg"></span>
+          </footer>
         </div>
       </div>
 
@@ -189,6 +214,7 @@
   <script src="/src/utils/mock-data.js"></script>
 
   <!-- 메인 로직 -->
+  <script src="/src/xrt-viewer.js"></script>
   <script src="/src/panel.js"></script>
 </body>
 </html>

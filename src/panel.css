@@ -1815,3 +1815,91 @@ body {
 :root.light-mode .card-tools > .card-btn.is-danger:hover {
   color: #dc2626;
 }
+
+/* ───── XRT Viewer 탭 ───── */
+.xrt-wrap {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--bg-primary);
+}
+
+.xrt-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.xrt-toolbar .card-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.xrt-toolbar .card-btn.is-primary {
+  color: var(--accent);
+  border-color: rgba(var(--accent-rgb), 0.6);
+}
+
+.xrt-toolbar .card-btn.is-primary:disabled {
+  color: var(--text-secondary);
+  border-color: var(--border-color);
+}
+
+.xrt-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.xrt-kind {
+  padding: 1px 7px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.xrt-dirty {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.xrt-editor {
+  flex: 1;
+  min-height: 120px;
+  width: 100%;
+  box-sizing: border-box;
+  resize: none;
+  padding: 8px 10px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  font-family: 'Cascadia Code', Consolas, 'Courier New', monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre;
+  overflow: auto;
+  outline: none;
+  tab-size: 2;
+}
+
+.xrt-editor:focus {
+  border-color: var(--accent);
+}
+
+.xrt-status {
+  min-height: 16px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.xrt-status .is-error,
+#xrtMsg.is-error {
+  color: var(--color-error);
+}

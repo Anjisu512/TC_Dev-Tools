@@ -557,4 +557,46 @@
 
     sendReply(data.requestId, reply);
   });
+
+  // ── XRT Viewer: 현재 페이지 ctx 의 xrt 읽기 / 쓰기 ──
+  // GET_XRT: appCtx.getCtx('xrt') 값을 그대로 돌려준다 (문자열이면 XML 로 보고, 객체면 JSON 으로 본다)
+  window.addEventListener('message', async (event) => {
+    if (event.source !== window) return;
+
+    const data = event.data;
+    if (data?.source !== 'tc-devtools-content' || data.type !== 'GET_XRT') return;
+
+    let reply;
+    try {
+      const { appCtx } = await ensureServices();
+      const raw = appCtx.getCtx?.('xrt');
+      reply = { xrt: toPlain(raw) ?? null, kind: raw === undefined ? 'undefined' : typeof raw };
+    } catch (error) {
+      reply = { xrt: null, error: error?.message || String(error) };
+    }
+
+    sendReply(data.requestId, reply);
+  });
+
+  // SET_XRT: 패널에서 수정한 값을 appCtx 의 xrt 에 등록한다 (문자열 XML 또는 객체 JSON)
+  window.addEventListener('message', async (event) => {
+    if (event.source !== window) return;
+
+    const data = event.data;
+    if (data?.source !== 'tc-devtools-content' || data.type !== 'SET_XRT') return;
+
+    let reply;
+    try {
+      const { appCtx } = await ensureServices();
+      if (typeof appCtx.registerCtx !== 'function') {
+        throw new Error('appCtx.registerCtx 를 사용할 수 없습니다');
+      }
+      appCtx.registerCtx('xrt', data.value);
+      reply = { ok: true, xrt: toPlain(appCtx.getCtx?.('xrt')) ?? null };
+    } catch (error) {
+      reply = { ok: false, error: error?.message || String(error) };
+    }
+
+    sendReply(data.requestId, reply);
+  });
 })();

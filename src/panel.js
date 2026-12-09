@@ -146,6 +146,8 @@ class ContextObserverPanel {
       this.setupPopOut();
       this.setupFindObject();
       this.setupFindWindows();
+      this.xrt = new XrtViewer(this.tabId);
+      this.xrt.init();
       document.getElementById('ctxAlign')?.addEventListener('click', () => this.alignPopups());
       document.getElementById('ctxToolbarToggle')?.addEventListener('click', () => this.toggleToolbar('ctxToolbar', 'ctxToolbarToggle'));
       document.getElementById('findToolbarToggle')?.addEventListener('click', () => this.toggleToolbar('findToolbar', 'findToolbarToggle'));

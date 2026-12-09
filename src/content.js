@@ -301,6 +301,32 @@
   }
 
   /**
+   * page-bridge.js 에 XRT 읽기·쓰기 요청 (XRT Viewer 탭)
+   * @param {'GET_XRT'|'SET_XRT'} type
+   * @param {object} [extra] SET_XRT 일 때 value 를 담는다
+   */
+  function requestXrtFromPage(type, extra = {}) {
+    return new Promise((resolve) => {
+      const requestId = `${Date.now()}-${Math.random()}`;
+
+      const onReply = (event) => {
+        if (event.source !== window || event.data?.source !== 'tc-devtools-page' || event.data.requestId !== requestId) return;
+        clearTimeout(timer);
+        window.removeEventListener('message', onReply);
+        resolve(event.data);
+      };
+
+      const timer = setTimeout(() => {
+        window.removeEventListener('message', onReply);
+        resolve(undefined);
+      }, ALL_PROPS_TIMEOUT_MS);
+
+      window.addEventListener('message', onReply);
+      window.postMessage({ source: 'tc-devtools-content', type, requestId, ...extra }, '*');
+    });
+  }
+
+  /**
    * page-bridge.js 에 UID 목록 조회 요청 (Find Object 탭)
    */
   function requestFindObjectsFromPage(uids) {
@@ -378,6 +404,24 @@
     if (request.type === 'DELETE_OBJECT') {
       requestDeleteFromPage(request.uid, request.dryRun).then((reply) => {
         sendResponse({ result: reply ?? { deleted: false, error: 'Page bridge not responding' } });
+      });
+      return true;
+    }
+
+    if (request.type === 'GET_XRT') {
+      requestXrtFromPage('GET_XRT').then((reply) => {
+        if (reply === undefined) sendResponse({ xrt: { error: 'Page bridge not responding' } });
+        else if (reply.error) sendResponse({ xrt: { error: reply.error } });
+        else sendResponse({ xrt: { success: true, value: reply.xrt, kind: reply.kind } });
+      });
+      return true;
+    }
+
+    if (request.type === 'SET_XRT') {
+      requestXrtFromPage('SET_XRT', { value: request.value }).then((reply) => {
+        if (reply === undefined) sendResponse({ xrt: { error: 'Page bridge not responding' } });
+        else if (!reply.ok) sendResponse({ xrt: { error: reply.error || '적용에 실패했습니다' } });
+        else sendResponse({ xrt: { success: true, value: reply.xrt } });
       });
       return true;
     }

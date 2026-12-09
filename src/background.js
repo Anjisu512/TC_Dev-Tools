@@ -206,6 +206,30 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     return true;
   }
 
+  if (request.type === 'GET_XRT' || request.type === 'SET_XRT') {
+    const targetTabId = request.tabId;
+    const isSet = request.type === 'SET_XRT';
+
+    chrome.tabs.get(targetTabId, (tab) => {
+      if (chrome.runtime.lastError || !tab) {
+        sendResponse({ xrt: { error: 'Tab not found' } });
+        return;
+      }
+
+      if (!isInjectablePage(tab.url)) {
+        sendResponse({ xrt: { error: 'Not an injectable page' } });
+        return;
+      }
+
+      const message = isSet
+        ? { type: 'SET_XRT', value: request.value }
+        : { type: 'GET_XRT' };
+      sendToContentScript(targetTabId, message, sendResponse);
+    });
+
+    return true;
+  }
+
   if (request.type === 'GET_CURRENT_CONTEXT') {
     const targetTabId = request.tabId;
 
