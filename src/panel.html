@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<!-- TC Dev Tools (Siemens Teamcenter Active Workspace Dev Tools by. An Jisu)
+     TC Dev Tools 저작권 고지: 저작권은 jsan@spacesolution.kr 에게 있습니다. 모든 권리 보유.
+     제작자의 허락 없이 무단으로 개조, 복제, 재배포하거나 상업적으로 이용하는 것을 금지합니다.
+     문의: jsan@spacesolution.kr -->
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>TC DevTool - Context Viewer</title>
+  <link rel="stylesheet" href="/src/panel.css">
+</head>
+<body>
+  <div class="panel-container">
+    <!-- 헤더 -->
+    <header class="panel-header">
+      <div class="header-left">
+        <h1 class="panel-title">TC DevTool</h1>
+        <span class="panel-version">v0.4.1</span>
+      </div>
+      <div class="header-right">
+        <span id="serverAddress" class="server-address" title="현재 접속 서버">연결 확인 중…</span>
+        <button id="popOutBtn" class="theme-btn" title="새 창으로 열기 (여러 개를 동시에 열어 다중 검색 가능)" aria-label="새 창으로 열기">
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4.5" width="9" height="9" rx="1.5"/><path d="M6.5 2h7.5v7.5"/></svg>
+        </button>
+        <button id="themeToggle" class="theme-btn" title="테마 전환 (다크/라이트)" aria-label="테마">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 9.6A5.6 5.6 0 0 1 6.4 2.5a5.6 5.6 0 1 0 7.1 7.1z"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- 탭 메뉴 -->
+    <nav class="tabs-menu">
+      <button class="tab-btn active" data-tab="context-observer" title="선택 객체 Context 모니터링">
+        <span class="tab-icon"><svg class="tab-svg" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 2.5 8 12 13l9.5-5L12 3z"/><path d="m2.5 12.5 9.5 5 9.5-5"/><path d="m2.5 17 9.5 5 9.5-5"/></svg></span>
+        <span class="tab-label">Context Viewer</span>
+      </button>
+      <button class="tab-btn" data-tab="find-object" title="UID로 객체 찾기">
+        <span class="tab-icon"><svg class="tab-svg" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.6"/><path d="M10.4 10.4 14 14"/></svg></span>
+        <span class="tab-label">Find Object</span>
+      </button>
+    </nav>
+
+    <!-- 탭별 콘텐츠 -->
+    <div class="tabs-content">
+      <div id="context-observer" class="tab-pane active">
+        <!-- selected / pselected 카드 (panel.js에서 생성, 가로 배치) + Full Context 카드 -->
+        <div class="tab-toolbar" id="ctxToolbar">
+          <button type="button" class="tab-toolbar-toggle" id="ctxToolbarToggle" aria-expanded="false" aria-controls="ctxToolbarBody" title="도구 펼치기">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
+          </button>
+          <div class="tab-toolbar-body" id="ctxToolbarBody">
+                    <button type="button" class="card-btn" id="ctxAlign" title="창을 기본 구역으로 재정렬. 화면에 다 들어가지 않는 팝업은 최소화 상태가 됩니다">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="0.8"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="0.8"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="0.8"/><rect x="9" y="9" width="4.5" height="4.5" rx="0.8"/></svg><span>재정렬</span>
+          </button>
+          </div>
+        </div>
+        <div class="ctx-stage">
+          <div id="ctxDesk" class="pop-desk">
+          <section id="fullCard" class="obj-card card-full pop-win">
+            <header class="card-head">
+              <div class="card-id">
+                <span class="card-title">Full Context</span>
+                <span class="card-object">appCtx.getCtx() 전체 값</span>
+              </div>
+              <div class="card-acts"></div>
+            </header>
+            <div class="card-search">
+              <input type="text" class="card-filter" id="fullFilter" placeholder="ctx 키 검색... (예: selected, xrt)" aria-label="Full Context 키 검색">
+              <div class="card-view">
+                <div class="card-json-tools">
+                  <button type="button" class="card-btn" id="fullCollapse" title="JSON 전체 접기">전체접기</button>
+                  <button type="button" class="card-btn" id="fullExpand" title="JSON 전체 펼치기">전체펼치기</button>
+                  <button type="button" class="card-btn is-icon" id="fullCopy" title="복사" aria-label="복사"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5V3a1 1 0 0 0-1-1H3.5a1 1 0 0 0-1 1v6.5a1 1 0 0 0 1 1h.5"/></svg></button>
+                </div>
+              </div>
+            </div>
+            <div class="card-body" id="fullBody"></div>
+            <footer class="card-foot">
+              <span class="card-count" id="fullCount"></span>
+              <span class="card-msg" id="fullMsg"></span>
+            </footer>
+          </section>
+          </div>
+        </div>
+        <div id="ctxDock" class="pop-dock">
+          <div id="ctxChips" class="pop-chips"></div>
+        </div>
+      </div>
+
+      <!-- Find Object: UID로 객체 찾기 (임시 화면 구성: 상단 검색 툴바 + 결과 표 + 상태 줄, 카드 없음) -->
+      <div id="find-object" class="tab-pane">
+        <div class="find-wrap">
+          <div class="find-toolbar is-open" id="findToolbar">
+            <button type="button" class="tab-toolbar-toggle" id="findToolbarToggle" aria-expanded="true" aria-controls="findToolbarBody" title="검색 영역 접기">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
+            </button>
+            <div class="find-toolbar-body" id="findToolbarBody">
+            <div class="find-search">
+                            <input type="text" id="findInput" placeholder="UID 입력 후 돋보기 클릭 또는 Enter (여러 개는 쉼표 , 또는 || 로 구분)" aria-label="UID 검색" autocomplete="off" spellcheck="false">
+              <button type="button" class="find-go" id="findGo" title="검색 (Enter)" aria-label="검색"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.6"/><path d="M10.4 10.4 14 14"/></svg></button>
+            </div>
+            <div class="pop-actions" id="findActions" hidden>
+              <button type="button" class="card-btn" id="findMinAll" title="떠 있는 Find 창을 모두 최소화" hidden>전부 최소화</button>
+              <button type="button" class="card-btn" id="findAlign" title="창을 기본 구역으로 재정렬. 화면에 다 들어가지 않는 팝업은 최소화 상태가 됩니다">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="0.8"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="0.8"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="0.8"/><rect x="9" y="9" width="4.5" height="4.5" rx="0.8"/></svg><span>재정렬</span>
+              </button>
+            </div>
+            </div>
+          </div>
+
+          <div class="find-stage">
+          <div class="find-table">
+            <div class="find-head-wrap" id="findHeadWrap">
+            <div class="find-thead" aria-hidden="true">
+              <span>No</span>
+              <span>타입</span>
+              <span>이름</span>
+              <span>UID</span>
+              <span>상태</span>
+            </div>
+            </div>
+            <div class="find-rows" id="findRows"></div>
+            <div class="find-empty" id="findEmpty">
+              <span class="find-empty-icon" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.6"/><path d="M10.4 10.4 14 14"/></svg></span>
+              <p class="find-empty-title">검색 결과가 없습니다</p>
+              <p class="find-empty-desc">UID를 입력하고 Enter를 누르면<br>일치하는 객체가 이 표에 나열됩니다.</p>
+            </div>
+          </div>
+
+            <div class="find-splitter" id="findSplitter" role="separator" aria-orientation="vertical" title="드래그해서 결과 표와 고정 영역의 너비를 조절"></div>
+            <aside class="find-pin" id="findPin">
+              <div class="find-pin-empty" id="findPinEmpty">
+                <span class="find-empty-icon" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 2.5h5l-.6 3.6 1.6 1.7v1H4.5v-1l1.6-1.7z"/><path d="M8 9.8v3.9"/></svg></span>
+                <p class="find-empty-title">선택된 Object가 없습니다</p>
+                <p class="find-empty-desc">결과 행을 클릭하면 이 자리에 고정됩니다.<br>핀 버튼으로 고정 ↔ 팝업을 전환할 수 있습니다.</p>
+              </div>
+            </aside>
+            <div class="find-desk" id="findDesk"></div>
+          </div>
+          <div id="findDock" class="pop-dock" hidden>
+            <div id="findChips" class="pop-chips"></div>
+            <button type="button" class="card-btn" id="findCloseMin" title="최소화된 Find 창을 모두 닫기" hidden>최소화 모두 닫기</button>
+          </div>
+
+          <footer class="find-status">
+            <span id="findCount">결과 0건</span>
+            <span id="findMsg"></span>
+          </footer>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 안내 대화상자 (확인 버튼만) -->
+  <div id="noticeBackdrop" class="confirm-backdrop" hidden>
+    <div class="confirm-dialog notice-dialog" role="alertdialog" aria-modal="true" aria-labelledby="noticeTitle" aria-describedby="noticeMessage">
+      <div class="confirm-head">
+        <span class="confirm-icon notice-icon" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><path d="M8 7.2v3.6M8 4.9v.2"/></svg></span>
+        <span id="noticeTitle" class="confirm-title"></span>
+      </div>
+      <p id="noticeMessage" class="confirm-message"></p>
+      <p id="noticeDetail" class="confirm-target"></p>
+      <div class="confirm-actions">
+        <button type="button" id="noticeOk" class="confirm-btn is-primary">확인</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 삭제 확인 대화상자-->
+  <div id="confirmBackdrop" class="confirm-backdrop" hidden>
+    <div class="confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="confirmTitle" aria-describedby="confirmMessage">
+      <div class="confirm-head">
+        <span class="confirm-icon" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.2 14.6 13.6H1.4z"/><path d="M8 6.6v3.2M8 11.6v.2"/></svg></span>
+        <span id="confirmTitle" class="confirm-title">삭제</span>
+      </div>
+      <p id="confirmMessage" class="confirm-message">선택한 객체를 삭제할까요?</p>
+      <p id="confirmTarget" class="confirm-target"></p>
+      <div class="confirm-actions">
+        <button type="button" id="confirmCancel" class="confirm-btn">취소</button>
+        <button type="button" id="confirmOk" class="confirm-btn is-danger">삭제</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 유틸리티 로드 -->
+  <script src="/src/utils/formatter.js"></script>
+  <script src="/src/utils/storage.js"></script>
+  <script src="/src/utils/mock-data.js"></script>
+
+  <!-- 메인 로직 -->
+  <script src="/src/panel.js"></script>
+</body>
+</html>
