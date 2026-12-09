@@ -1,4 +1,4 @@
-# TC Dev Tools v0.4.1
+# TC Dev Tools v0.5.1
 
 Siemens Teamcenter Active Workspace Dev Tools by. An Jisu
 
@@ -75,7 +75,18 @@ UID로 객체를 찾아 속성을 확인합니다.
 
 ## 버전
 
-**0.4.1 (현재)**
+**0.5.1 (현재)**
+- BOM Viewer 탭 추가: UID 검색, expandPSAllLevels 기반 전 레벨 트리 구성, 초기화(서버 BOM 창·캐시 정리)
+- 동일 부모 아래 품번·리비전·awb0Sequence가 같은 BOMLine만 압축(수량 합산), 위치번호 재부여
+- 트리 펼침/자식 없음 표시 구분 개선
+
+**0.5.0**
+- XRT Viewer 탭 추가: 스타일시트 검색, 보기/편집 전환, 줄 번호, 변경 표시, 접기, 실행 취소/다시 실행
+- getStyleSheet2의 Location/SubLocation을 AWC 컨텍스트에서 읽어 getUnprocessedXRT2와 연계 호출
+- 선택한 object가 바뀌면 요약 XML을 읽기 전용으로 자동 표시
+- 정보 패널(XRT Info / Stylesheet Context) 추가, 좌우 splitter로 비율 조절
+
+**0.4.1**
 - 속성·값 셀에 복사 힌트 아이콘 추가 (호버 시 표시, 클릭 시 체크 표시)
 - 속성 표와 Find 결과 표의 열 너비 조절 공통화 (헤더 드래그, 더블클릭 자동 맞춤)
 - 마지막 열은 남은 공간을 모두 사용

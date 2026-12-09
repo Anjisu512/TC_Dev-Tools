@@ -48,6 +48,9 @@
     }
   }
 
+  // AWC appCtx 를 한 번 읽어 두고, Context(Location·SubLocation)를 현재 화면 값에서 가져온다
+  let workspaceAppCtx = null;
+
   function ensureServices() {
     if (!servicesPromise) {
       servicesPromise = new Promise((resolve, reject) => {
@@ -62,6 +65,7 @@
               reject(new Error('AWC services are not loaded'));
               return;
             }
+            workspaceAppCtx = appCtx;
             resolve({ appCtx, cdm, dms, eventBus });
           }
         );
@@ -565,13 +569,30 @@
   const XRT_SOA = {
     styleSheet: { service: 'Internal-AWS2-2016-03-DataManagement', op: 'getStyleSheet2' },
     declarative: { service: 'Internal-AWS2-2016-12-DataManagement', op: 'getDeclarativeStyleSheets' },
-    xrt: { service: 'Internal-AWS2-2024-06-DataManagement', op: 'getUnprocessedXRT2' }
+    xrt: { service: 'Internal-AWS2-2024-06-DataManagement', op: 'getUnprocessedXRT2' },
+    save: { service: 'Internal-AWS2-2024-06-DataManagement', op: 'saveXRT2' },
+    search: { service: 'Query-2014-11-Finder', op: 'performSearch' },
+    savedQueries: { service: 'Query-2006-03-SavedQuery', op: 'getSavedQueries' }
   };
+
+  // 마지막으로 SOA 에서 읽은 dsInfo (저장할 때 datasetObject·stylesheetContext 등을 그대로 보낸다)
+  let xrtSaveContext = null;
+
+  // 현재 AWC appCtx 의 문자열 값 (없으면 '')
+  function workspaceCtx(key) {
+    const value = workspaceAppCtx?.getCtx?.('locationContext')?.[key];
+    return typeof value === 'string' ? value : '';
+  }
+
+  // 'com.siemens.splm.client.occmgmt:OccurrenceManagementSubLocation' → 'OccurrenceManagementSubLocation'
+  function shortCtxName(value) {
+    return String(value || '').split(/[.:]/).pop();
+  }
 
   function xrtClientContext() {
     return {
-      'ActiveWorkspace:Location': 'com.siemens.splm.clientfx.tcui.xrt.showObjectLocation',
-      'ActiveWorkspace:SubLocation': 'com.siemens.splm.client.occmgmt:OccurrenceManagementSubLocation',
+      'ActiveWorkspace:Location': workspaceCtx('ActiveWorkspace:Location'),
+      'ActiveWorkspace:SubLocation': workspaceCtx('ActiveWorkspace:SubLocation'),
       isRedLineMode: '',
       stickyPage: 'false',
       useWalker: 'true'
@@ -579,7 +600,8 @@
   }
 
   // 선택된 객체(uid, type)를 AW Inspector 요청 본문 형식에 넣는다
-  function buildXrtInputs(selected) {
+  // styleCtx: getStyleSheet2 응답의 context. xrt 요청은 이 값을 그대로 쓰고, 없으면 xrt 는 null
+  function buildXrtInputs(selected, styleCtx = null) {
     const businessObject = { uid: selected.uid, type: selected.type };
     return {
       styleSheet: {
@@ -604,16 +626,16 @@
           styleSheetType: 'SUMMARY'
         }]
       },
-      xrt: {
+      xrt: styleCtx ? {
         businessObject,
-        type: 'H8HDHYPartRevision',
-        stylesheetType: 'SUMMARY',
-        preferenceLocation: 'Site',
-        client: 'AWC',
-        location: 'showObjectLocation',
-        sublocation: 'OccurrenceManagementSubLocation',
+        type: styleCtx.type || selected.type || '',
+        stylesheetType: styleCtx.stylesheetType || '',
+        preferenceLocation: styleCtx.preferenceLocation || '',
+        client: styleCtx.client || '',
+        location: shortCtxName(styleCtx.location),
+        sublocation: shortCtxName(styleCtx.sublocation),
         datasetName: ''
-      }
+      } : null
     };
   }
 
@@ -631,13 +653,34 @@
     return null;
   }
 
+  // 응답 dsInfo.datasetObject 에서 object_name 을 찾는다 (plain 값 또는 props 형식 모두 처리)
+  function datasetFileName(response) {
+    const dsInfo = response?.dsInfo || {};
+
+    // 1순위: stylesheetContext.datasetName (요청 Context 로 실제 읽힌 스타일시트 이름)
+    const contextName = String(dsInfo.stylesheetContext?.datasetName || '').trim();
+    if (contextName) return contextName;
+
+    // 2순위: datasetObject.object_name (없는 경우가 많다)
+    const dataset = dsInfo.datasetObject;
+    if (dataset && typeof dataset.object_name === 'string' && dataset.object_name.trim()) return dataset.object_name.trim();
+
+    // 3순위: ServiceData 에서 같은 uid 객체의 object_name
+    const modelObject = dataset?.uid ? response?.ServiceData?.modelObjects?.[dataset.uid] : null;
+    return firstString(modelObject?.props?.object_name).trim();
+  }
+
   // 읽기: getUnprocessedXRT2 한 번만 호출한다. 응답의 dsInfo.xrt 가 XRT XML 전체다.
-  async function loadXrtFromSoa(selected) {
+  async function loadXrtFromSoa(selected, datasetName = '', styleCtx = null) {
+    if (!styleCtx) throw new Error('getStyleSheet2 의 context 가 없어 getUnprocessedXRT2 를 요청할 수 없습니다');
     const soa = await ensureSoa();
     const post = soa.postUnchecked || soa.post;
     if (!post) throw new Error('SOA post method is not available');
 
-    const inputs = buildXrtInputs(selected);
+    const inputs = buildXrtInputs(selected, styleCtx);
+    // 데이터셋 이름으로 검색하면 xrt 입력의 datasetName 에 넣는다 (비어 있으면 선택 객체의 XRT)
+    // 정확한 데이터셋 이름으로 읽는다 (이름 검색은 SEARCH_XRT 에서 한다)
+    if (datasetName) inputs.xrt.datasetName = datasetName;
     let response;
     try {
       response = await post.call(soa, XRT_SOA.xrt.service, XRT_SOA.xrt.op, inputs.xrt);
@@ -645,12 +688,34 @@
       throw new Error(`${XRT_SOA.xrt.op} 실패: ${callError?.message || callError}`);
     }
 
+    // 파일명: 응답 dsInfo.datasetObject 의 object_name (XRT 를 담은 데이터셋 이름)
+    const name = datasetFileName(response);
+
+    // 저장에 쓸 dsInfo 를 보관한다 (datasetObject 가 있어야 저장할 수 있다)
+    const dsInfo = toPlain(response?.dsInfo);
+    xrtSaveContext = dsInfo && typeof dsInfo === 'object' && dsInfo.datasetObject ? dsInfo : null;
+    const saveable = !!xrtSaveContext;
+
+    // 정보 화면용: 데이터셋 이름·UID 와 실제 요청에 쓴 Context 값
+    const dsObject = response?.dsInfo?.datasetObject || {};
+    const info = {
+      name,
+      uid: typeof dsObject.uid === 'string' ? dsObject.uid : '',
+      objectType: selected.type || '',
+      location: xrtClientContext()['ActiveWorkspace:Location'],
+      client: inputs.xrt.client,
+      type: inputs.xrt.type,
+      stylesheetLocation: inputs.xrt.location,
+      sublocation: inputs.xrt.sublocation,
+      xrtType: inputs.xrt.stylesheetType
+    };
+
     const xml = response?.dsInfo?.xrt;
-    if (typeof xml === 'string' && xml.trim()) return { xrt: xml, kind: 'string', source: 'soa' };
+    if (typeof xml === 'string' && xml.trim()) return { xrt: xml, kind: 'string', source: 'soa', name, saveable, info };
 
     // dsInfo.xrt 가 없으면 응답 안에서 '<' 로 시작하는 XML 문자열을 찾고, 그래도 없으면 응답을 JSON 으로 보여 준다
     const text = findXrtText(response);
-    if (text) return { xrt: text, kind: 'string', source: 'soa' };
+    if (text) return { xrt: text, kind: 'string', source: 'soa', name, saveable, info };
 
     const keys = Object.keys(response || {}).join(', ') || '(없음)';
     return {
@@ -659,6 +724,42 @@
       source: 'soa',
       warning: `dsInfo.xrt 를 찾지 못해 응답을 표시합니다 (최상위 키: ${keys})`
     };
+  }
+
+  // getStyleSheet2: 선택 객체의 SUMMARY 스타일시트 XML 과 응답 context (client, type, location, sublocation, stylesheetType, preferenceLocation)
+  async function fetchStyleSheet(selected) {
+    const soa = await ensureSoa();
+    const post = soa.postUnchecked || soa.post;
+    if (!post) throw new Error('SOA post method is not available');
+
+    // Location·SubLocation 이 비어 있으면 요청을 보내지 않는다 (빈 값으로 보내면 다른 스타일시트가 온다)
+    const location = workspaceCtx('ActiveWorkspace:Location');
+    const subLocation = workspaceCtx('ActiveWorkspace:SubLocation');
+    if (!location || !subLocation) {
+      throw new Error(`AWC ctx 에서 Location/SubLocation 을 찾지 못해 getStyleSheet2 를 보내지 않았습니다 (Location: '${location}', SubLocation: '${subLocation}')`);
+    }
+
+    const { styleSheet } = buildXrtInputs(selected, null);
+    let response;
+    try {
+      response = await post.call(soa, XRT_SOA.styleSheet.service, XRT_SOA.styleSheet.op, styleSheet);
+    } catch (callError) {
+      throw new Error(`${XRT_SOA.styleSheet.op} 실패: ${callError?.message || callError}`);
+    }
+
+    const out = response?.output?.[0] || {};
+    const content = out.datasetInfo?.datasetContent;
+    return {
+      xml: typeof content === 'string' ? content : '',
+      context: toPlain(out.context) || null
+    };
+  }
+
+  // 연계 읽기: getStyleSheet2 의 context 로 getUnprocessedXRT2 를 요청한다 (불러오기·요약 공통)
+  async function readStyleChain(selected, datasetName = '') {
+    const styleSheet = await fetchStyleSheet(selected);
+    const xrt = await loadXrtFromSoa(selected, datasetName, styleSheet.context);
+    return { styleSheet, xrt };
   }
 
   // 편집용(예정): getStyleSheet2, getDeclarativeStyleSheets 호출. 읽기 경로에서는 호출하지 않는다.
@@ -686,10 +787,15 @@
     try {
       const { appCtx } = await ensureServices();
       const selected = appCtx.getCtx?.('selected');
+      const datasetName = typeof data.datasetName === 'string' ? data.datasetName.trim() : '';
 
-      if (selected?.uid) {
+      if (datasetName) {
+        // 데이터셋 이름 검색: 선택 객체를 기준으로 그 이름의 XRT 를 읽는다
+        if (!selected?.uid) throw new Error('데이터셋을 검색하려면 Teamcenter 에서 객체를 먼저 선택하세요');
+        reply = (await readStyleChain({ uid: selected.uid, type: selected.type || '' }, datasetName)).xrt;
+      } else if (selected?.uid) {
         try {
-          reply = await loadXrtFromSoa({ uid: selected.uid, type: selected.type || '' });
+          reply = (await readStyleChain({ uid: selected.uid, type: selected.type || '' })).xrt;
         } catch (soaError) {
           // SOA 실패 시 ctx 값으로 대신 보여 주고, 원인을 경고로 남긴다
           const raw = appCtx.getCtx?.('xrt');
@@ -733,6 +839,389 @@
       reply = { ok: true, xrt: toPlain(appCtx.getCtx?.('xrt')) ?? null };
     } catch (error) {
       reply = { ok: false, error: error?.message || String(error) };
+    }
+
+    sendReply(data.requestId, reply);
+  });
+
+  // SAVE_XRT: 편집한 XML 을 saveXRT2 SOA 로 서버에 저장한다 (마지막 읽기 응답의 dsInfo 를 바탕으로 보낸다)
+  async function saveXrtToSoa(xml) {
+    if (!xrtSaveContext) {
+      throw new Error('SOA 로 읽은 XRT 만 저장할 수 있습니다. 불러오기를 다시 눌러 주세요');
+    }
+    const soa = await ensureSoa();
+    const post = soa.postUnchecked || soa.post;
+    if (!post) throw new Error('SOA post method is not available');
+
+    const inputs = { dsInfos: [{ ...xrtSaveContext, xrt: xml }] };
+    try {
+      await post.call(soa, XRT_SOA.save.service, XRT_SOA.save.op, inputs);
+    } catch (callError) {
+      throw new Error(`${XRT_SOA.save.op} 실패: ${callError?.message || callError}`);
+    }
+    xrtSaveContext = { ...xrtSaveContext, xrt: xml };
+  }
+
+  window.addEventListener('message', async (event) => {
+    if (event.source !== window) return;
+
+    const data = event.data;
+    if (data?.source !== 'tc-devtools-content' || data.type !== 'SAVE_XRT') return;
+
+    let reply;
+    try {
+      if (typeof data.value !== 'string' || !data.value.trim()) throw new Error('저장할 내용이 없습니다');
+      await saveXrtToSoa(data.value);
+      reply = { ok: true };
+    } catch (error) {
+      reply = { ok: false, error: error?.message || String(error) };
+    }
+
+    sendReply(data.requestId, reply);
+  });
+
+  // 저장된 검색 목록(getSavedQueries)에서 이름이 SAVED_QUERY_NAME 인 항목의 query.uid 를 찾는다
+  const SAVED_QUERY_NAME = 'General...';
+
+  async function findSavedQueryUid(soa, post) {
+    let response;
+    try {
+      response = await post.call(soa, XRT_SOA.savedQueries.service, XRT_SOA.savedQueries.op, {});
+    } catch (callError) {
+      throw new Error(`${XRT_SOA.savedQueries.op} 실패: ${callError?.message || callError}`);
+    }
+
+    // 응답 목록 키는 queries (구버전 savedQueries 도 함께 본다)
+    const list = Array.isArray(response?.queries) ? response.queries
+      : Array.isArray(response?.savedQueries) ? response.savedQueries
+        : [];
+    const match = list.find((item) => item?.name === SAVED_QUERY_NAME);
+    const uid = match?.query?.uid;
+    if (!uid) {
+      const names = list.map((item) => item?.name).filter(Boolean).join(', ') || '(없음)';
+      throw new Error(`'${SAVED_QUERY_NAME}' 이름의 저장된 검색을 찾지 못했습니다 (응답 이름: ${names})`);
+    }
+    return uid;
+  }
+
+  // SEARCH_XRT: 저장된 검색(Awp0SavedQuerySearchProvider)으로 XMLRenderingStylesheet 를 이름 앞뒤 LIKE 로 찾는다.
+  // queryUID 는 넣지 않는다 (프로젝트마다 다르므로 provider 와 type 으로만 검색한다)
+  async function searchXrtStylesheets(keyword) {
+    const soa = await ensureSoa();
+    const post = soa.postUnchecked || soa.post;
+    if (!post) throw new Error('SOA post method is not available');
+
+    // 저장된 검색 목록에서 이름이 'General' 로 시작하는 항목의 query.uid 를 queryUID 로 쓴다 (uid 는 하드코딩하지 않는다)
+    const queryUID = await findSavedQueryUid(soa, post);
+
+    const searchInput = {
+      providerName: 'Awp0SavedQuerySearchProvider',
+      searchCriteria: {
+        queryUID,
+        typeOfSearch: 'ADVANCED_SEARCH',
+        Name: `*${keyword.replace(/\*/g, '')}*`,
+        Type: 'XMLRenderingStylesheet'
+      },
+      startIndex: 0,
+      maxToReturn: 1000,
+      maxToLoad: 1000,
+      attributesToInflate: ['object_name', 'object_string', 'owning_user', 'last_mod_date', 'object_type'],
+      searchFilterMap: {},
+      searchSortCriteria: [{ fieldName: 'last_mod_date', sortDirection: 'DESC' }],
+      searchFilterFieldSortType: 'Priority',
+      internalPropertyName: ''
+    };
+
+    let response;
+    try {
+      response = await post.call(soa, XRT_SOA.search.service, XRT_SOA.search.op, { searchInput });
+    } catch (callError) {
+      throw new Error(`${XRT_SOA.search.op} 실패: ${callError?.message || callError}`);
+    }
+
+    const seen = new Set();
+    const candidates = [];
+    for (const obj of Object.values(response?.ServiceData?.modelObjects || {})) {
+      const name = firstString(obj?.props?.object_name);
+      if (!name || seen.has(name)) continue;
+      seen.add(name);
+      candidates.push({ uid: obj.uid || '', name });
+    }
+    return candidates;
+  }
+
+  window.addEventListener('message', async (event) => {
+    if (event.source !== window) return;
+
+    const data = event.data;
+    if (data?.source !== 'tc-devtools-content' || data.type !== 'SEARCH_XRT') return;
+
+    let reply;
+    try {
+      const keyword = typeof data.keyword === 'string' ? data.keyword.trim() : '';
+      if (!keyword) throw new Error('검색어를 입력하세요');
+      reply = { candidates: await searchXrtStylesheets(keyword) };
+    } catch (error) {
+      reply = { candidates: [], error: error?.message || String(error) };
+    }
+
+    sendReply(data.requestId, reply);
+  });
+
+  // GET_SUMMARY_XML: 현재 선택 객체의 SUMMARY stylesheet XML 을 getStyleSheet2 로 읽는다 (선택이 바뀔 때 자동 호출, 읽기 전용)
+  async function loadSummaryXml(selected) {
+    // 불러오기와 같은 연계 체인(getStyleSheet2 → getUnprocessedXRT2)을 쓴다.
+    // 요약은 읽기 전용이므로 저장용 xrtSaveContext 는 이전 값으로 되돌린다.
+    const prevSaveContext = xrtSaveContext;
+    try {
+      const chain = await readStyleChain(selected);
+      return { xml: chain.styleSheet.xml, name: chain.xrt.name || '', info: chain.xrt.info || null };
+    } finally {
+      xrtSaveContext = prevSaveContext;
+    }
+  }
+
+  window.addEventListener('message', async (event) => {
+    if (event.source !== window) return;
+
+    const data = event.data;
+    if (data?.source !== 'tc-devtools-content' || data.type !== 'GET_SUMMARY_XML') return;
+
+    let reply;
+    try {
+      const { appCtx } = await ensureServices();
+      const selected = appCtx.getCtx?.('selected');
+      if (!selected?.uid) throw new Error('선택된 객체가 없습니다');
+      const summary = await loadSummaryXml({ uid: selected.uid, type: selected.type || '' });
+      reply = { uid: selected.uid, ...summary };
+    } catch (error) {
+      reply = { uid: '', xml: '', error: error?.message || String(error) };
+    }
+
+    sendReply(data.requestId, reply);
+  });
+
+  // ── BOM Viewer: UID 로 BOM 창을 만들고 최상위 BOMLine 을 읽는다 (Cad-2013-05-StructureManagement/createBOMWindows2) ──
+  // 요청 형식은 실제 응답 확인 결과 그대로 쓴다. 구조 정보 외의 칸은 서버가 채우지 않는 자리표시자다.
+  const BOM_SOA = { service: 'Cad-2013-05-StructureManagement', op: 'createBOMWindows2' };
+  const BOM_EXPAND_SOA = { service: 'Cad-2008-06-StructureManagement', op: 'expandPSAllLevels' };
+  // 서버에 만든 BOM 창을 닫는다 (닫지 않으면 창이 쌓여 느려진다). 서비스·연산 이름은 확인이 필요하다
+  const BOM_CLOSE_SOA = { service: 'Cad-2007-01-StructureManagement', op: 'closeBOMWindows' };
+  // 마지막으로 만든 BOM 창과 캐시에 넣은 객체 uid (초기화·재검색 때 정리한다)
+  let bomState = { windowUid: '', objectUids: [] };
+
+  /** 만든 BOM 창을 서버에서 닫고, 캐시에 넣은 BOM 객체도 지운다 */
+  async function releaseBom() {
+    const { windowUid, objectUids } = bomState;
+    bomState = { windowUid: '', objectUids: [] };
+    if (!windowUid && !objectUids.length) return;
+
+    if (windowUid) {
+      try {
+        const soa = await ensureSoa();
+        const post = soa.postUnchecked || soa.post;
+        if (post) await post.call(soa, BOM_CLOSE_SOA.service, BOM_CLOSE_SOA.op, { bomWindows: [{ uid: windowUid, type: 'BOMWindow' }] });
+      } catch (error) {
+        console.error('[PageBridge] closeBOMWindows failed:', error);
+      }
+    }
+
+    try {
+      const { cdm } = await ensureServices();
+      if (objectUids.length && typeof cdm.removeObjects === 'function') cdm.removeObjects(objectUids);
+    } catch (error) {
+      console.error('[PageBridge] BOM cache cleanup failed:', error);
+    }
+  }
+
+  window.addEventListener('message', async (event) => {
+    if (event.source !== window) return;
+
+    const data = event.data;
+    if (data?.source !== 'tc-devtools-content' || data.type !== 'BOM_RESET') return;
+
+    let reply;
+    try {
+      await releaseBom();
+      reply = { ok: true };
+    } catch (error) {
+      reply = { ok: false, error: error?.message || String(error) };
+    }
+    sendReply(data.requestId, reply);
+  });
+  const bomPlaceholder = () => ({ uid: 'AAAAAAAAAAAAAA', type: 'unknownType' });
+
+  function buildBomInput(itemRev) {
+    return {
+      info: [{
+        clientId: 'bom-explorer-p1',
+        itemRev: { uid: itemRev.uid, type: itemRev.type },
+        item: bomPlaceholder(),
+        bomView: bomPlaceholder(),
+        revRuleConfigInfo: {
+          clientId: '',
+          revRule: bomPlaceholder(),
+          props: {
+            unitNo: 0,
+            date: '',
+            today: false,
+            endItem: bomPlaceholder(),
+            endItemRevision: bomPlaceholder(),
+            overrideFolders: []
+          }
+        },
+        objectsForConfigure: [],
+        activeAssemblyArrangement: bomPlaceholder(),
+        configContext: bomPlaceholder(),
+        bomWinPropFlagMap: {}
+      }]
+    };
+  }
+
+  // expandPSAllLevels 입력: 루트 BOMLine 을 기준으로 전 레벨을 한 번에 전개한다 (Excel Export 와 같은 방식)
+  function buildExpandPSAllLevelsInput(bl) {
+    return {
+      info: {
+        parentBomLines: [{ uid: bl.uid, type: bl.type }],
+        excludeFilter: 'None2'
+      },
+      pref: { expItemRev: true }
+    };
+  }
+
+  function bomNodeOf(props, uid, position) {
+    const p = props || {};
+    const label = firstString(p.bl_rev_object_name) || firstString(p.object_string) || uid;
+    const itemId = firstString(p.bl_item_current_id);
+    const revId = firstString(p.bl_rev_item_revision_id);
+    return {
+      uid,
+      position,
+      qty: firstString(p.bl_quantity) || '1',
+      itemId,
+      revId,
+      seq: firstString(p.awb0Sequence) || firstString(p.bl_sequence_no) || '',
+      label,
+      detail: [itemId, revId].filter(Boolean).join(' / '),
+      children: []
+    };
+  }
+
+  /**
+   * 같은 부모 아래에서 품번·리비전·awb0Sequence 가 모두 같은 BOMLine 만 한 행으로 압축한다.
+   * 압축된 행의 수량은 합산하고, 흡수된 행의 하위 노드는 유지 행에 이어 붙인 뒤 같은 규칙으로 다시 압축한다.
+   * 나머지 행은 압축하지 않는다.
+   */
+  function compressBomTree(root) {
+    const compress = (node) => {
+      const kept = new Map();
+      const list = [];
+      (node.children || []).forEach((child) => {
+        const key = child.itemId ? `${child.itemId}\u0001${child.revId}\u0001${child.seq}` : `uid:${child.uid}`;
+        const first = kept.get(key);
+        if (first) {
+          first.count += 1;
+          const sum = Number(first.qty) + Number(child.qty);
+          if (Number.isFinite(sum)) first.qty = String(sum);
+          first.children.push(...(child.children || []));
+        } else {
+          child.count = 1;
+          kept.set(key, child);
+          list.push(child);
+        }
+      });
+      // 압축 후 빈 번호가 생기지 않도록 남은 행 기준으로 위치번호를 다시 매긴다
+      list.forEach((c, i) => { c.position = `${node.position}.${i + 1}`; });
+      list.forEach(compress);
+      node.children = list;
+    };
+    if (root) compress(root);
+    return root;
+  }
+
+  function countBomNodes(node) {
+    return node ? 1 + (node.children || []).reduce((sum, c) => sum + countBomNodes(c), 0) : 0;
+  }
+
+  /**
+   * expandPSAllLevels 응답으로 트리를 만든다.
+   * 응답 output[] 의 parent.bomLine 을 키로, children[].bomLine 을 값으로 하는 Map 을 만들고 루트부터 재귀로 붙인다 (Excel Export 와 같은 방식).
+   * @returns {{root: object, lineCount: number}}
+   */
+  function buildBomTree(expandedResponse, rootBl, modelObjects) {
+    const childrenMap = new Map();
+    (expandedResponse?.output || []).forEach((item) => {
+      const parentUid = item?.parent?.bomLine?.uid;
+      if (!parentUid) return;
+      childrenMap.set(parentUid, (item.children || []).map(c => c.bomLine).filter(Boolean));
+    });
+
+    const visited = new Set();
+    const build = (bl, position) => {
+      if (!bl?.uid || visited.has(bl.uid)) return null;
+      visited.add(bl.uid);
+      const props = modelObjects?.[bl.uid]?.props || bl.props || {};
+      const node = bomNodeOf(props, bl.uid, position);
+      (childrenMap.get(bl.uid) || []).forEach((child, index) => {
+        const childNode = build(child, `${position}.${index + 1}`);
+        if (childNode) node.children.push(childNode);
+      });
+      return node;
+    };
+
+    const root = compressBomTree(build(rootBl, '1'));
+    // 완료 안내 개수는 압축 후 최종 행 수
+    return { root, lineCount: countBomNodes(root) };
+  }
+
+  window.addEventListener('message', async (event) => {
+    if (event.source !== window) return;
+
+    const data = event.data;
+    if (data?.source !== 'tc-devtools-content' || data.type !== 'BOM_LOAD') return;
+
+    let reply;
+    try {
+      const uid = String(data.uid || '').trim();
+      if (!uid) throw new Error('UID 가 비어 있습니다');
+
+      const [found] = await findObjects([uid]);
+      if (!found?.found || !found.type) throw new Error(`UID ${uid} 객체를 찾을 수 없습니다`);
+
+      const soa = await ensureSoa();
+      const post = soa.postUnchecked || soa.post;
+      if (!post) throw new Error('SOA post method is not available');
+
+      const failIfPartial = (res, op) => {
+        const errs = pickServiceData(res).partialErrors || [];
+        if (errs.length) {
+          const ev = errs[0]?.errorValues?.[0] || errs[0]?.errors?.[0];
+          throw new Error(ev?.message || `${op} 실패`);
+        }
+      };
+
+      // 이전 검색의 BOM 창과 캐시를 먼저 정리한다
+      await releaseBom();
+
+      const created = await post.call(soa, BOM_SOA.service, BOM_SOA.op, buildBomInput({ uid, type: found.type }));
+      failIfPartial(created, BOM_SOA.op);
+      const bl = created?.output?.[0]?.bomLine;
+      if (!bl?.uid) throw new Error('BOM 최상위 BOMLine 을 찾지 못했습니다');
+      bomState.windowUid = created?.output?.[0]?.bomWindow?.uid || '';
+
+      // 최상위부터 전 레벨을 한 번에 전개한다
+      const expanded = await post.call(soa, BOM_EXPAND_SOA.service, BOM_EXPAND_SOA.op, buildExpandPSAllLevelsInput(bl));
+      failIfPartial(expanded, BOM_EXPAND_SOA.op);
+
+      const modelObjects = {
+        ...(pickServiceData(created).modelObjects || {}),
+        ...(pickServiceData(expanded).modelObjects || {})
+      };
+      bomState.objectUids = Object.keys(modelObjects);
+      const built = buildBomTree(expanded, bl, modelObjects);
+      reply = { root: built.root, lineCount: built.lineCount, bomWindow: bomState.windowUid };
+    } catch (error) {
+      reply = { error: error?.message || String(error) };
     }
 
     sendReply(data.requestId, reply);

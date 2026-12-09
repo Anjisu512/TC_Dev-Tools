@@ -148,6 +148,8 @@ class ContextObserverPanel {
       this.setupFindWindows();
       this.xrt = new XrtViewer(this.tabId);
       this.xrt.init();
+      this.bom = new BomViewer(this.tabId);
+      this.bom.init();
       document.getElementById('ctxAlign')?.addEventListener('click', () => this.alignPopups());
       document.getElementById('ctxToolbarToggle')?.addEventListener('click', () => this.toggleToolbar('ctxToolbar', 'ctxToolbarToggle'));
       document.getElementById('findToolbarToggle')?.addEventListener('click', () => this.toggleToolbar('findToolbar', 'findToolbarToggle'));
@@ -701,6 +703,7 @@ class ContextObserverPanel {
         this.cards.pselected = null;
         this.renderAll();
         this.clearBusyMessages();
+        this.xrt?.onSelectionChanged('');
         return;
       }
       CARD_DEFS.forEach(def => this.showCardMessage(def.key, `${context.error}`, false, 4000));
@@ -713,6 +716,8 @@ class ContextObserverPanel {
       this.cards.pselected = context.cards.pselected;
       this.renderAll();
       this.clearBusyMessages();
+      // 선택 객체가 바뀌면 XRT Viewer 가 해당 객체의 요약 XML 을 가져온다
+      this.xrt?.onSelectionChanged(this.cards.selected?.selectedObject?.uid || '');
     }
   }
 

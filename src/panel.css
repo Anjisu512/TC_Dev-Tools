@@ -1848,6 +1848,161 @@ body {
   border-color: var(--border-color);
 }
 
+.xrt-search {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 0 12px 6px;
+}
+
+.xrt-search[hidden] {
+  display: none;
+}
+
+/* 정보 박스: 불러온 XRT 의 Name·UID·Context 를 한 곳에 보여 준다 (XML 보기 영역은 그대로) */
+.xrt-code[hidden],
+.xrt-info-box[hidden],
+.xrt-toolbar .card-btn[hidden],
+.xrt-info-btn[hidden] {
+  display: none;
+}
+
+/* 좌(XML 보기 3) · 우(정보 1) 두 칸. 가운데 splitter 로 너비를 조절한다 */
+.xrt-split {
+  flex: 1;
+  min-height: 160px;
+  display: flex;
+}
+
+.xrt-split > .xrt-code {
+  flex: 3 1 0;
+  min-width: 0;
+}
+
+/* 구분선: 평소에는 가운데 손잡이(짧은 막대)만 보이고, 마우스를 올리면 손잡이가 길어진다 */
+.xrt-splitter {
+  position: relative;
+  flex: 0 0 10px;
+  cursor: col-resize;
+}
+
+.xrt-splitter[hidden] {
+  display: none;
+}
+
+.xrt-splitter::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 4px;
+  height: 100px;
+  transform: translate(-50%, -50%);
+  border-radius: 2px;
+  background: var(--text-tertiary);
+  opacity: 0.6;
+  transition: height 0.15s, opacity 0.15s;
+}
+
+.xrt-splitter:hover::before,
+.xrt-splitter.is-drag::before {
+  height: 156px;
+  opacity: 0.9;
+}
+
+.xrt-info-box {
+  flex: 1 1 0;
+  min-width: 160px;
+  overflow: auto;
+  padding: 8px 10px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: 11px;
+}
+
+.xrt-info-section + .xrt-info-section {
+  margin-top: 14px;
+}
+
+.xrt-info-title {
+  margin: 0 0 6px;
+  padding: 0 0 4px;
+  border-bottom: 1px solid var(--border-color);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--accent);
+}
+
+.xrt-info-list {
+  margin: 0;
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 10px;
+}
+
+.xrt-info-list dt {
+  color: var(--text-secondary);
+}
+
+.xrt-info-list dd {
+  margin: 0;
+  color: var(--text-primary);
+  word-break: break-all;
+}
+
+.xrt-info-btn {
+  margin-left: auto;
+}
+
+/* 검색 버튼이 눌린(열린) 상태: 연한 회색 바탕 + 안쪽 그림자로 눌린 느낌 */
+.xrt-toolbar .card-btn.is-active,
+.xrt-info-btn.is-active {
+  background: var(--bg-tertiary);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.18);
+  color: var(--text-primary);
+}
+
+.xrt-search input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: 12px;
+}
+
+:root.light-mode .xrt-search input {
+  background: #ffffff;
+}
+
+.xrt-candidates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.xrt-candidates[hidden] {
+  display: none;
+}
+
+.xrt-cand {
+  padding: 2px 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.xrt-cand:hover {
+  border-color: var(--accent);
+}
+
 .xrt-meta {
   display: flex;
   align-items: center;
@@ -1862,6 +2017,19 @@ body {
   border-radius: 4px;
   font-weight: 700;
   letter-spacing: 0.04em;
+}
+
+.xrt-name {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.xrt-name[hidden] {
+  display: none;
 }
 
 .xrt-dirty {
@@ -1943,6 +2111,7 @@ body {
 .xrt-code .xt-pi { color: var(--xt-pi); }
 .xrt-code .xt-p { color: var(--xt-p); }
 .xrt-code .xt-txt { color: var(--text-primary); }
+.xrt-code .xt-sp { color: var(--text-tertiary); opacity: 0.7; }
 
 .xrt-code.is-view .xrt-edit { display: none; }
 .xrt-code.is-edit .xrt-view { display: none; }
@@ -2002,6 +2171,25 @@ body {
   color: var(--text-secondary);
 }
 
+/* 편집 줄 번호: 원본과 달라진 줄 표시 (주황 = 수정·추가, 빨강 = 삭제된 줄 위치) */
+.xrt-ln-e {
+  display: block;
+}
+
+.xrt-ln-e.is-changed {
+  color: #f59e0b;
+  font-weight: 700;
+  background: rgba(245, 158, 11, 0.16);
+  box-shadow: inset 3px 0 0 #f59e0b;
+}
+
+.xrt-ln-e.is-deleted {
+  color: #ef4444;
+  font-weight: 700;
+  background: rgba(239, 68, 68, 0.14);
+  box-shadow: inset 3px 0 0 #ef4444;
+}
+
 /* 편집: 색상 표시 위에 입력 영역을 겹친다 (글자는 투명, 커서만 보인다) */
 .xrt-edit {
   flex: 1;
@@ -2058,3 +2246,28 @@ body {
 }
 
 .xrt-editor::selection { background: rgba(var(--accent-rgb), 0.3); }
+
+/* ───── BOM Viewer ───── */
+.bom-wrap { display: flex; flex-direction: column; gap: 8px; height: 100%; min-height: 0; padding: 8px; box-sizing: border-box; }
+.bom-toolbar { flex-shrink: 0; display: flex; flex-direction: column; }
+.bom-toolbar-body { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 8px 10px; }
+.bom-toolbar:not(.is-open) .bom-toolbar-body { display: none; }
+.bom-toolbar.is-open .tab-toolbar-toggle svg { transform: rotate(180deg); }
+.bom-msg { margin-left: auto; font-size: 11px; color: var(--text-secondary); }
+.bom-tree { flex: 1 1 auto; min-height: 0; overflow: auto; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-secondary); padding: 6px 8px; font-size: 12px; }
+.bom-empty { margin: 0; color: var(--text-tertiary); font-size: 12px; }
+.bom-list { list-style: none; margin: 0; padding: 0 0 0 16px; border-left: 1px dashed var(--border-color); }
+.bom-list > .bom-item { position: relative; }
+.bom-list > .bom-item::before { content: ''; position: absolute; left: -16px; top: 9px; width: 12px; border-top: 1px dashed var(--border-color); }
+.bom-label { display: flex; align-items: baseline; gap: 8px; padding: 3px 4px; border-radius: 4px; cursor: default; color: var(--text-primary); }
+details > summary.bom-label { cursor: pointer; list-style: none; }
+details > summary.bom-label::-webkit-details-marker { display: none; }
+details > summary.bom-label::before { content: '▶'; color: var(--accent); font-size: 10px; width: 14px; text-align: center; display: inline-block; transition: transform .12s; }
+details[open] > summary.bom-label::before { transform: rotate(90deg); }
+.bom-label:hover { background: rgba(var(--accent-rgb), 0.12); }
+.bom-label.is-leaf::before { content: '•'; color: var(--text-tertiary); font-size: 8px; width: 14px; text-align: center; display: inline-block; }
+.bom-name { font-weight: 600; }
+.bom-detail { color: var(--text-secondary); font-size: 11px; }
+.bom-count { margin-left: 6px; color: var(--accent); font-size: 11px; font-weight: 600; }
+.bom-uid { flex: 0 0 33%; width: 33%; min-width: 0; height: 26px; padding: 0 8px; font: inherit; font-size: 12px; color: var(--text-primary); background: transparent; border: 1px solid var(--border-color); border-radius: 6px; box-sizing: border-box; }
+.bom-uid:focus { outline: none; border-color: var(--accent); }

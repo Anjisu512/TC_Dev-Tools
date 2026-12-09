@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "TC Dev Tools",
-  "version": "0.4.1",
+  "version": "0.5.1",
   "description": "Siemens Teamcenter Active Workspace Dev Tools by. An Jisu",
   "permissions": [
     "tabs",

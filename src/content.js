@@ -249,7 +249,13 @@
 
   window.addEventListener('message', (event) => {
     if (event.source !== window || event.data?.source !== 'tc-devtools-page' || event.data.type !== 'CONTEXT_CHANGED') return;
-    chrome.runtime.sendMessage({ type: 'CONTEXT_CHANGED' }).catch(() => {});
+    // 확장을 새로고침하면 이전 content script 는 연결이 끊기므로 호출하지 않는다 (동기 throw 방지)
+    if (!chrome.runtime?.id) return;
+    try {
+      chrome.runtime.sendMessage({ type: 'CONTEXT_CHANGED' }).catch(() => {});
+    } catch (_) {
+      // Extension context invalidated: AWC 페이지를 새로고침하면 새 content script 가 연결된다
+    }
   });
 
   /**
@@ -410,10 +416,37 @@
     }
 
     if (request.type === 'GET_XRT') {
-      requestXrtFromPage('GET_XRT').then((reply) => {
+      requestXrtFromPage('GET_XRT', { datasetName: request.datasetName || '' }).then((reply) => {
         if (reply === undefined) sendResponse({ xrt: { error: 'Page bridge not responding' } });
         else if (reply.error) sendResponse({ xrt: { error: reply.error } });
-        else sendResponse({ xrt: { success: true, value: reply.xrt, kind: reply.kind, source: reply.source, warning: reply.warning } });
+        else sendResponse({ xrt: { success: true, value: reply.xrt, kind: reply.kind, source: reply.source, warning: reply.warning, name: reply.name || '', saveable: reply.saveable === true, info: reply.info || null } });
+      });
+      return true;
+    }
+
+    if (request.type === 'SAVE_XRT') {
+      requestXrtFromPage('SAVE_XRT', { value: request.value }).then((reply) => {
+        if (reply === undefined) sendResponse({ xrt: { error: 'Page bridge not responding' } });
+        else if (!reply.ok) sendResponse({ xrt: { error: reply.error || '저장에 실패했습니다' } });
+        else sendResponse({ xrt: { success: true } });
+      });
+      return true;
+    }
+
+    if (request.type === 'SEARCH_XRT') {
+      requestXrtFromPage('SEARCH_XRT', { keyword: request.keyword || '' }).then((reply) => {
+        if (reply === undefined) sendResponse({ xrt: { error: 'Page bridge not responding' } });
+        else if (reply.error) sendResponse({ xrt: { error: reply.error } });
+        else sendResponse({ xrt: { success: true, candidates: reply.candidates || [] } });
+      });
+      return true;
+    }
+
+    if (request.type === 'GET_SUMMARY_XML') {
+      requestXrtFromPage('GET_SUMMARY_XML').then((reply) => {
+        if (reply === undefined) sendResponse({ xrt: { error: 'Page bridge not responding' } });
+        else if (reply.error) sendResponse({ xrt: { error: reply.error } });
+        else sendResponse({ xrt: { success: true, uid: reply.uid || '', xml: reply.xml || '', name: reply.name || '', info: reply.info || null } });
       });
       return true;
     }
@@ -423,6 +456,24 @@
         if (reply === undefined) sendResponse({ xrt: { error: 'Page bridge not responding' } });
         else if (!reply.ok) sendResponse({ xrt: { error: reply.error || '적용에 실패했습니다' } });
         else sendResponse({ xrt: { success: true, value: reply.xrt } });
+      });
+      return true;
+    }
+
+    if (request.type === 'BOM_RESET') {
+      requestXrtFromPage('BOM_RESET').then((reply) => {
+        if (reply === undefined) sendResponse({ bom: { error: 'Page bridge not responding' } });
+        else if (!reply.ok) sendResponse({ bom: { error: reply.error || '초기화에 실패했습니다' } });
+        else sendResponse({ bom: { success: true } });
+      });
+      return true;
+    }
+
+    if (request.type === 'BOM_LOAD') {
+      requestXrtFromPage('BOM_LOAD', { uid: request.uid || '' }).then((reply) => {
+        if (reply === undefined) sendResponse({ bom: { error: 'Page bridge not responding' } });
+        else if (reply.error) sendResponse({ bom: { error: reply.error } });
+        else sendResponse({ bom: { success: true, root: reply.root, bomWindow: reply.bomWindow || '', lineCount: reply.lineCount || 0 } });
       });
       return true;
     }

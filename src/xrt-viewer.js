@@ -6,11 +6,10 @@
  */
 /**
  * TC DevTools - XRT Viewer 탭
- * 현재 페이지의 XRT 를 읽어 보여 주고, 수정한 값을 다시 적용한다.
+ * 현재 페이지의 XRT 를 읽어 보여 주고, 수정한 값을 서버에 저장한다.
  *  - 보기: 줄 번호, 태그·속성 색상, 태그 단위 접기/펼치기 (읽기 전용)
  *  - 편집: 같은 색상 표시 위에 입력 영역을 겹쳐 수정한다 (접기는 보기에서만 쓴다)
  *  - 문자열이면 XML 로 보고, 객체면 JSON 으로 보여 준다
- *  - 적용은 page-bridge 의 appCtx.registerCtx('xrt', …) 로 한다 (확인 창 후 실행)
  */
 
 // ───── XML 색상 표시 ─────
@@ -22,7 +21,10 @@ const esc = (s) => String(s)
   .replace(/"/g, '&quot;')
   .replace(/'/g, '&#39;');
 
-const span = (cls, s) => `<span class="${cls}">${esc(s)}</span>`;
+// 공백(스페이스)은 · 으로 보여 준다 (글자 폭이 같아 줄 맞춤은 그대로다)
+const escVisible = (s) => esc(s).replace(/ /g, '<span class="xt-sp">·</span>');
+
+const span = (cls, s) => `<span class="${cls}">${escVisible(s)}</span>`;
 
 /** 태그 한 개(또는 여러 줄 태그의 한 조각)를 이름·속성·값 색으로 나눈다 */
 function renderTag(s) {
@@ -41,7 +43,7 @@ function renderTag(s) {
     } else if ('<>/?='.includes(c)) {
       out += span('xt-p', c);
     } else {
-      out += esc(c);
+      out += escVisible(c);
     }
   }
   return out;
@@ -125,16 +127,91 @@ function foldRanges(tokens) {
 
 const normalize = (text) => String(text ?? '').replace(/\r\n?/g, '\n');
 
+const LINE_DIFF_LIMIT = 2000000; // 줄 비교 표 크기 상한 (넘으면 중간 구간 전체를 수정으로 본다)
+
+/**
+ * 원본과 편집본을 줄 단위로 비교해 편집본의 줄마다 표시를 돌려준다.
+ * 'changed': 추가되거나 고쳐진 줄, 'deleted': 바로 위에서 원본 줄이 지워진 줄, '': 그대로
+ */
+function markChangedLines(oldText, newText) {
+  const a = oldText.split('\n');
+  const b = newText.split('\n');
+  const marks = new Array(b.length).fill('');
+
+  // 앞뒤로 같은 줄은 먼저 걷어내고, 가운데만 LCS 로 비교한다
+  let p = 0;
+  while (p < a.length && p < b.length && a[p] === b[p]) p++;
+  let s = 0;
+  while (s < a.length - p && s < b.length - p && a[a.length - 1 - s] === b[b.length - 1 - s]) s++;
+
+  const midA = a.slice(p, a.length - s);
+  const midB = b.slice(p, b.length - s);
+  const n = midA.length;
+  const m = midB.length;
+  if (n === 0 && m === 0) return marks;
+
+  if (n * m > LINE_DIFF_LIMIT) {
+    for (let j = 0; j < m; j++) marks[p + j] = 'changed';
+    return marks;
+  }
+
+  // dp[i][j] = midA[i..] 와 midB[j..] 의 최장 공통 줄 수
+  const dp = [];
+  for (let i = 0; i <= n; i++) dp.push(new Int32Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      dp[i][j] = midA[i] === midB[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+
+  // 앞에서부터 따라가며 편집본에만 있는 줄(추가·수정)과 원본에만 있던 줄(삭제)을 구분한다
+  // 같은 구간(같은 줄이 나오기 전까지)에 추가·수정이 있었으면 삭제 표시는 생략한다 (주황으로 충분)
+  let i = 0;
+  let j = 0;
+  let pendingDelete = false;
+  let hunkChanged = false;
+  while (i < n || j < m) {
+    if (i < n && j < m && midA[i] === midB[j]) {
+      if (pendingDelete && !hunkChanged && !marks[p + j]) marks[p + j] = 'deleted';
+      pendingDelete = false;
+      hunkChanged = false;
+      i++;
+      j++;
+    } else if (j < m && (i === n || dp[i][j + 1] >= dp[i + 1][j])) {
+      marks[p + j] = 'changed';
+      hunkChanged = true;
+      j++;
+    } else {
+      pendingDelete = true;
+      i++;
+    }
+  }
+
+  // 삭제된 줄이 맨 끝에 있었으면 뒤쪽 그대로인 첫 줄이나 마지막 줄에 표시한다
+  if (pendingDelete && !hunkChanged) {
+    const target = Math.min(p + m, b.length - 1);
+    if (target >= 0 && !marks[target]) marks[target] = 'deleted';
+  }
+  return marks;
+}
+
 // ───── XRT Viewer 탭 ─────
 
 class XrtViewer {
   constructor(tabId) {
     this.tabId = tabId;
     this.original = '';     // 마지막으로 불러오거나 적용한 원본 텍스트
+    this.objectName = '';   // 불러온 XRT 의 선택 객체 이름 (뱃지 옆 파일명)
     this.mode = 'empty';    // 'xml' | 'json' | 'text' | 'empty' (내용 형식)
     this.viewMode = 'view'; // 'view' (보기·접기) | 'edit' (편집)
     this.collapsed = new Set(); // 접힌 태그의 시작 줄 번호
     this.busy = false;
+    this.undoStack = [];    // 되돌리기 기록 ({value, start, end})
+    this.redoStack = [];    // 다시 실행 기록
+    this.current = { value: '', start: 0, end: 0 }; // 마지막으로 기록한 편집 상태
+    this.lastInputAt = 0;   // 마지막 입력 시각 (짧은 간격의 입력은 한 번에 되돌린다)
+    this.saveable = false;  // SOA 로 읽은 XRT 만 서버에 저장할 수 있다
+    this.info = null;       // 정보 박스에 보여 줄 XRT 정보 (불러오기 때 채운다)
   }
 
   init() {
@@ -143,9 +220,20 @@ class XrtViewer {
       revert: document.getElementById('xrtRevert'),
       validate: document.getElementById('xrtValidate'),
       copy: document.getElementById('xrtCopy'),
-      apply: document.getElementById('xrtApply'),
+      save: document.getElementById('xrtSave'),
+      datasetInput: document.getElementById('xrtDatasetInput'),
+      candidates: document.getElementById('xrtCandidates'),
+      infoBtn: document.getElementById('xrtInfo'),
+      infoBox: document.getElementById('xrtInfoBox'),
+      infoMain: document.getElementById('xrtInfoMain'),
+      infoCtx: document.getElementById('xrtInfoCtx'),
+      splitter: document.getElementById('xrtSplitter'),
+      searchBox: document.getElementById('xrtSearchBox'),
+      searchToggle: document.getElementById('xrtSearchToggle'),
+      search: document.getElementById('xrtSearch'),
       editor: document.getElementById('xrtEditor'),
       kind: document.getElementById('xrtKind'),
+      name: document.getElementById('xrtName'),
       dirty: document.getElementById('xrtDirty'),
       msg: document.getElementById('xrtMsg'),
       code: document.getElementById('xrtCode'),
@@ -161,8 +249,30 @@ class XrtViewer {
     this.el.revert.addEventListener('click', () => this.revert());
     this.el.validate.addEventListener('click', () => this.validateAndReport());
     this.el.copy.addEventListener('click', () => this.copy());
-    this.el.apply.addEventListener('click', () => this.apply());
-    this.el.editor.addEventListener('input', () => this.updateDirty());
+    this.el.save.addEventListener('click', () => this.save());
+    this.el.search.addEventListener('click', () => this.search());
+    this.el.searchToggle.addEventListener('click', () => this.toggleSearchBox());
+    this.el.infoBtn.addEventListener('click', () => this.toggleInfo());
+    this.initSplitter();
+    this.el.datasetInput.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' && !event.isComposing) this.search();
+    });
+    this.el.editor.addEventListener('input', () => {
+      this.recordEdit();
+      this.updateDirty();
+    });
+
+    // Ctrl+Z 되돌리기, Ctrl+Y / Ctrl+Shift+Z 다시 실행 (한글 입력 중에는 무시한다)
+    this.el.editor.addEventListener('keydown', (event) => {
+      if (event.isComposing || !(event.ctrlKey || event.metaKey)) return;
+      if (event.code === 'KeyZ' && !event.shiftKey) {
+        event.preventDefault();
+        this.undo();
+      } else if (event.code === 'KeyY' || (event.code === 'KeyZ' && event.shiftKey)) {
+        event.preventDefault();
+        this.redo();
+      }
+    });
 
     // 편집 영역: 색상 표시·줄 번호와 스크롤을 맞춘다
     this.el.editor.addEventListener('scroll', () => this.syncScroll());
@@ -174,6 +284,7 @@ class XrtViewer {
       const { selectionStart: start, selectionEnd: end, value } = this.el.editor;
       this.el.editor.value = `${value.slice(0, start)}  ${value.slice(end)}`;
       this.el.editor.selectionStart = this.el.editor.selectionEnd = start + 2;
+      this.recordEdit(true);
       this.updateDirty();
     });
 
@@ -202,14 +313,17 @@ class XrtViewer {
 
   /* ───── 읽기 ───── */
 
-  load() {
+  /**
+   * XRT 를 읽는다. datasetName 이 있으면 그 이름의 데이터셋 XRT 를 검색해서 읽고, 없으면 현재 페이지의 XRT 를 읽는다.
+   */
+  load(datasetName = '') {
     if (this.busy) return;
-    if (this.isDirty() && !confirm('수정한 내용이 사라집니다. 페이지에서 다시 불러올까요?')) return;
+    if (this.isDirty() && !confirm('수정한 내용이 사라집니다. 불러올까요?')) return;
 
     this.setBusy(true);
-    this.setMessage('페이지에서 XRT 를 읽는 중…');
+    this.setMessage(datasetName ? `데이터셋 ${datasetName} 을(를) 검색하는 중…` : '페이지에서 XRT 를 읽는 중…');
 
-    chrome.runtime.sendMessage({ type: 'GET_XRT', tabId: this.tabId }, (response) => {
+    chrome.runtime.sendMessage({ type: 'GET_XRT', tabId: this.tabId, datasetName }, (response) => {
       this.setBusy(false);
 
       if (chrome.runtime.lastError) {
@@ -232,19 +346,348 @@ class XrtViewer {
       const text = normalize(typeof value === 'string' ? value : JSON.stringify(value, null, 2));
       this.mode = typeof value === 'string' ? (/^\s*</.test(value) ? 'xml' : 'text') : 'json';
       this.original = text;
+      this.objectName = typeof result.name === 'string' ? result.name.trim() : '';
+      this.saveable = result.saveable === true;
       this.collapsed.clear();
       this.el.editor.value = text;
+      this.resetHistory();
       this.render();
       this.refreshCode();
-      const from = result.source === 'soa' ? 'SOA(getUnprocessedXRT2)에서 불러옴' : '페이지 ctx 에서 불러옴';
-      this.setMessage(`${from} · ${text.length.toLocaleString()}자${result.warning ? ` · ${result.warning}` : ''}`, !!result.warning && result.source !== 'soa');
+      this.setMessage(`불러오기 완료 · ${text.length.toLocaleString()}자${result.warning ? ` · ${result.warning}` : ''}`, !!result.warning && result.source !== 'soa');
+      // 불러오기가 성공하면 정보 버튼을 보여 준다 (새 내용이므로 열려 있던 정보 박스는 닫는다)
+      this.info = result.info || null;
+      this.el.infoBtn.hidden = false;
+      this.closeInfo();
     });
   }
 
   /* ───── 편집 ───── */
 
+  /* ───── 되돌리기 · 다시 실행 ───── */
+
+  snapshot() {
+    const { value, selectionStart, selectionEnd } = this.el.editor;
+    return { value, start: selectionStart, end: selectionEnd };
+  }
+
+  /** 불러오기로 새 내용이 들어오면 기록을 비운다 */
+  resetHistory() {
+    this.undoStack = [];
+    this.redoStack = [];
+    this.current = this.snapshot();
+    this.lastInputAt = 0;
+  }
+
+  /**
+   * 내용이 바뀐 뒤에 부른다. 짧은 간격의 입력(0.8초 이내)은 한 번에 되돌리도록 묶는다.
+   * force 가 true 면 묶지 않고 바로 기록한다 (Tab, 원본으로 되돌리기).
+   */
+  recordEdit(force = false) {
+    const now = Date.now();
+    const coalesce = !force && now - this.lastInputAt < 800;
+    if (!coalesce) {
+      this.undoStack.push(this.current);
+      if (this.undoStack.length > 200) this.undoStack.shift();
+      this.redoStack = [];
+    }
+    this.current = this.snapshot();
+    this.lastInputAt = force ? 0 : now;
+  }
+
+  undo() {
+    if (this.undoStack.length === 0) {
+      this.setMessage('되돌릴 내용이 없습니다');
+      return;
+    }
+    this.redoStack.push(this.snapshot());
+    this.restore(this.undoStack.pop());
+  }
+
+  redo() {
+    if (this.redoStack.length === 0) {
+      this.setMessage('다시 실행할 내용이 없습니다');
+      return;
+    }
+    this.undoStack.push(this.snapshot());
+    this.restore(this.redoStack.pop());
+  }
+
+  restore(snap) {
+    const editor = this.el.editor;
+    editor.value = snap.value;
+    editor.selectionStart = snap.start;
+    editor.selectionEnd = snap.end;
+    this.current = this.snapshot();
+    this.lastInputAt = 0;
+    this.updateDirty();
+  }
+
+  /* ───── 정보 화면: stylesheet 원본 XML(왼쪽) · schema 정보(오른쪽) ───── */
+
+  /** 정보 버튼: 불러온 XRT 의 Name·UID·Context 를 정보 박스에 보여 준다 (다시 누르면 닫는다) */
+  toggleInfo() {
+    if (!this.el.infoBox.hidden) {
+      this.closeInfo();
+      return;
+    }
+    if (!this.info) {
+      this.setMessage('정보가 없습니다. 다시 불러오세요', true);
+      return;
+    }
+    this.renderInfo(this.info);
+    this.el.infoBox.hidden = false;
+    this.el.splitter.hidden = false;
+    this.el.infoBtn.classList.add('is-active');
+    this.el.infoBtn.setAttribute('aria-pressed', 'true');
+  }
+
+  closeInfo() {
+    if (!this.el?.infoBox) return;
+    this.el.infoBox.hidden = true;
+    this.el.splitter.hidden = true;
+    this.el.infoBtn.classList.remove('is-active');
+    this.el.infoBtn.setAttribute('aria-pressed', 'false');
+  }
+
+  /** 정보 박스: XRT Info 와 Stylesheet Context 두 섹션을 채운다 */
+  renderInfo(info) {
+    const fill = (dl, pairs) => {
+      dl.replaceChildren();
+      for (const [key, value] of pairs) {
+        const dt = document.createElement('dt');
+        dt.textContent = key;
+        const dd = document.createElement('dd');
+        dd.textContent = value || '-';
+        dl.append(dt, dd);
+      }
+    };
+
+    fill(this.el.infoMain, [
+      ['Name', info.name],
+      ['UID', info.uid],
+      ['Object Type', info.objectType],
+      ['Location', info.location]
+    ]);
+    fill(this.el.infoCtx, [
+      ['Client', info.client],
+      ['Type', info.type],
+      ['Location', info.stylesheetLocation],
+      ['Sublocation', info.sublocation],
+      ['XRT Type', info.xrtType]
+    ]);
+  }
+
+  /** 가운데 splitter 를 드래그해 정보 박스 너비를 바꾼다. 더블클릭하면 기본 3:1 로 되돌린다 */
+  initSplitter() {
+    const splitter = this.el.splitter;
+    const info = this.el.infoBox;
+    const split = document.getElementById('xrtSplit');
+    const MIN_WIDTH = 160;
+    if (!splitter || !info || !split) return;
+
+    splitter.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      splitter.setPointerCapture(event.pointerId);
+      splitter.classList.add('is-drag');
+
+      const move = (e) => {
+        const rect = split.getBoundingClientRect();
+        const max = rect.width - MIN_WIDTH - 6;
+        const width = Math.min(Math.max(rect.right - e.clientX - 3, MIN_WIDTH), max);
+        info.style.flex = `0 0 ${Math.round(width)}px`;
+      };
+      const up = () => {
+        splitter.classList.remove('is-drag');
+        splitter.removeEventListener('pointermove', move);
+        splitter.removeEventListener('pointerup', up);
+        splitter.removeEventListener('pointercancel', up);
+      };
+      splitter.addEventListener('pointermove', move);
+      splitter.addEventListener('pointerup', up);
+      splitter.addEventListener('pointercancel', up);
+    });
+
+    splitter.addEventListener('dblclick', () => {
+      info.style.flex = '';
+    });
+  }
+
+  /* ───── 선택 객체의 요약 XML 자동 표시 (읽기 전용) ───── */
+
+  /** panel.js 가 선택 객체가 바뀔 때 부른다. XRT 탭이 열려 있을 때만 가져온다 */
+  onSelectionChanged(uid) {
+    if (!this.el || uid === this.summaryUid) return;
+    this.summaryUid = uid;
+    if (!uid) return;
+    if (!document.getElementById('xrt-viewer')?.classList.contains('active')) return;
+    if (this.isDirty()) {
+      this.setMessage('수정 중이라 선택 객체의 요약 XML 로 바꾸지 않았습니다', true);
+      return;
+    }
+    this.loadSummary(uid);
+  }
+
+  /** 선택 객체의 SUMMARY stylesheet XML 을 편집 영역에 보여 준다. 저장은 하지 않는다 (읽기 전용) */
+  loadSummary(uid) {
+    if (this.busy) return;
+
+    this.setBusy(true);
+    this.setMessage('선택 객체의 요약 XML 을 가져오는 중…');
+    chrome.runtime.sendMessage({ type: 'GET_SUMMARY_XML', tabId: this.tabId }, (response) => {
+      this.setBusy(false);
+
+      if (chrome.runtime.lastError) {
+        this.setMessage(chrome.runtime.lastError.message, true);
+        return;
+      }
+      const result = response?.xrt;
+      if (result?.error) {
+        this.setMessage(result.error, true);
+        return;
+      }
+      // 가져오는 사이에 선택이 바뀌었으면 결과를 버린다
+      if (result?.uid !== uid) return;
+
+      const text = normalize(result.xml || '');
+      if (!text.trim()) {
+        this.showEmpty('이 객체에 적용된 요약 XML 이 없습니다');
+        return;
+      }
+
+      this.mode = /^\s*</.test(text) ? 'xml' : 'text';
+      this.original = text;
+      this.objectName = result.name || '';   // 뱃지 옆 스타일시트 이름
+      this.saveable = false;                 // 요약 XML 은 저장 대상이 아니다
+      this.info = result.info || null;
+      this.el.infoBtn.hidden = !this.info;
+      this.closeInfo();
+      this.collapsed.clear();
+      this.el.editor.value = text;
+      this.resetHistory();
+      this.render();
+      this.refreshCode();
+      this.setMessage(`요약 XML · ${text.length.toLocaleString()}자 (읽기 전용)`);
+    });
+  }
+
+  /** 검색 버튼: 누르면 검색창이 나오고 버튼이 눌린 상태가 된다. 다시 누르면 검색창과 결과를 숨긴다 */
+  toggleSearchBox() {
+    const open = this.el.searchBox.hidden;
+    this.el.searchBox.hidden = !open;
+    this.el.searchToggle.classList.toggle('is-active', open);
+    this.el.searchToggle.setAttribute('aria-pressed', String(open));
+    if (open) {
+      this.el.datasetInput.focus();
+    } else {
+      // 닫으면 입력값, 결과 목록, 검색 관련 안내 문구를 모두 지운다
+      this.el.datasetInput.value = '';
+      this.el.candidates.hidden = true;
+      this.el.candidates.replaceChildren();
+      if (/검색/.test(this.el.msg.textContent)) this.setMessage('');
+    }
+  }
+
+  /** 입력한 이름으로 XRT 스타일시트를 검색한다 */
+  search() {
+    const keyword = this.el.datasetInput.value.trim();
+    if (!keyword) {
+      this.setMessage('스타일시트 이름을 입력하세요', true);
+      return;
+    }
+    if (this.busy) return;
+
+    this.setBusy(true);
+    this.setMessage(`"${keyword}" 을(를) 검색하는 중…`);
+    this.el.candidates.hidden = true;
+
+    chrome.runtime.sendMessage({ type: 'SEARCH_XRT', tabId: this.tabId, keyword }, (response) => {
+      this.setBusy(false);
+
+      if (chrome.runtime.lastError) {
+        this.setMessage(chrome.runtime.lastError.message, true);
+        return;
+      }
+      const result = response?.xrt;
+      if (result?.error) {
+        this.setMessage(result.error, true);
+        return;
+      }
+
+      const list = result?.candidates || [];
+      if (list.length === 0) {
+        this.setMessage('검색 결과가 없습니다', true);
+      } else if (list.length === 1) {
+        this.load(list[0].name);
+      } else {
+        this.showCandidates(list);
+      }
+    });
+  }
+
+  /** 검색 결과가 여러 개면 이름 버튼으로 보여 주고, 고르면 그 XRT 를 불러온다 */
+  showCandidates(list) {
+    const box = this.el.candidates;
+    box.replaceChildren();
+    for (const item of list) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'xrt-cand';
+      btn.textContent = item.name;
+      btn.title = item.name;
+      btn.addEventListener('click', () => {
+        box.hidden = true;
+        this.load(item.name);
+      });
+      box.appendChild(btn);
+    }
+    box.hidden = false;
+    this.setMessage(`검색 결과 ${list.length}개 · 불러올 항목을 고르세요`);
+  }
+
+  /** 편집한 XRT 를 saveXRT2 로 서버에 저장한다 (확인 후, 형식 검사를 먼저 한다) */
+  save() {
+    if (this.busy || !this.saveable) return;
+    const text = this.el.editor.value;
+    if (!text.trim()) {
+      this.setMessage('저장할 내용이 없습니다', true);
+      return;
+    }
+    if (this.mode === 'xml' || this.mode === 'json') {
+      const check = this.validate(text);
+      if (!check.ok) {
+        this.setMessage(`저장 전 형식 오류: ${check.message}`, true);
+        return;
+      }
+    }
+    if (!confirm('편집한 XRT 를 서버에 저장합니다. 계속할까요?')) return;
+
+    this.setBusy(true);
+    this.setMessage('서버에 저장하는 중…');
+    chrome.runtime.sendMessage({ type: 'SAVE_XRT', tabId: this.tabId, value: text }, (response) => {
+      this.setBusy(false);
+
+      if (chrome.runtime.lastError) {
+        this.setMessage(chrome.runtime.lastError.message, true);
+        return;
+      }
+      const result = response?.xrt;
+      if (result?.error) {
+        this.setMessage(result.error, true);
+        return;
+      }
+
+      // 저장 성공: 저장한 내용을 새 원본으로 본다 (수정 표시 해제)
+      this.original = text;
+      this.render();
+      this.refreshCode();
+      this.setMessage('서버에 저장했습니다');
+    });
+  }
+
   revert() {
     this.el.editor.value = this.original;
+    this.recordEdit(true);
     this.updateDirty();
     this.setMessage('원본으로 되돌렸습니다');
   }
@@ -293,42 +736,6 @@ class XrtViewer {
     const result = this.validate();
     this.setMessage(result.message, !result.ok);
     return result.ok;
-  }
-
-  /* ───── 적용 ───── */
-
-  apply() {
-    if (this.busy) return;
-    if (!this.isDirty()) return;
-    if (!this.validateAndReport()) return;
-
-    if (!confirm('페이지의 XRT 를 수정한 내용으로 바꿉니다. 적용할까요?')) return;
-
-    const text = this.el.editor.value;
-    const value = this.mode === 'json' ? JSON.parse(text) : text;
-
-    this.setBusy(true);
-    this.setMessage('페이지에 적용하는 중…');
-
-    chrome.runtime.sendMessage({ type: 'SET_XRT', tabId: this.tabId, value }, (response) => {
-      this.setBusy(false);
-
-      if (chrome.runtime.lastError) {
-        this.setMessage(chrome.runtime.lastError.message, true);
-        return;
-      }
-
-      const result = response?.xrt;
-      if (result?.error) {
-        this.setMessage(result.error, true);
-        return;
-      }
-
-      this.original = text;
-      this.render();
-      this.refreshCode();
-      this.setMessage('페이지에 적용했습니다');
-    });
   }
 
   /* ───── 보기 · 편집 전환 ───── */
@@ -386,10 +793,14 @@ class XrtViewer {
     const tokens = tokenizeXml(text);
     this.el.hl.innerHTML = tokens.map((t) => renderPiece(t.type, t.text)).join('') + '\n';
 
-    const count = text.split('\n').length;
+    // 줄 번호: 원본과 달라진 줄은 주황(추가·수정), 줄이 지워진 자리는 빨강으로 표시한다
+    const marks = markChangedLines(normalize(this.original), text);
     let numbers = '';
-    for (let i = 1; i <= count; i++) numbers += `${i}\n`;
-    this.el.gutter.textContent = numbers;
+    marks.forEach((mark, i) => {
+      const title = mark === 'changed' ? ' title="수정·추가된 줄"' : mark === 'deleted' ? ' title="이 줄 위에서 원본 줄이 삭제됨"' : '';
+      numbers += `<span class="xrt-ln-e${mark ? ` is-${mark}` : ''}"${title}>${i + 1}</span>`;
+    });
+    this.el.gutter.innerHTML = numbers;
 
     this.syncScroll();
   }
@@ -415,8 +826,14 @@ class XrtViewer {
   showEmpty(message) {
     this.mode = 'empty';
     this.original = '';
+    this.objectName = '';
+    this.saveable = false;
+    this.info = null;
+    this.el.infoBtn.hidden = true;
+    this.closeInfo();
     this.collapsed.clear();
     this.el.editor.value = '';
+    this.resetHistory();
     this.render();
     this.refreshCode();
     this.setMessage(message);
@@ -434,9 +851,17 @@ class XrtViewer {
     const kindLabel = { xml: 'XML', json: 'JSON', text: 'TEXT', empty: '-' }[this.mode] || '-';
 
     this.el.kind.textContent = kindLabel;
+    // 뱃지 옆에 "(객체 이름).xml" 을 붙인다 (XML 형식이고 이름이 있을 때만)
+    const showName = this.mode === 'xml' && !!this.objectName;
+    this.el.name.hidden = !showName;
+    this.el.name.textContent = showName
+      ? (/\.xml$/i.test(this.objectName) ? this.objectName : `${this.objectName}.xml`)
+      : '';
+    this.el.name.title = this.el.name.textContent;
     this.el.dirty.hidden = !dirty;
     this.el.revert.disabled = !dirty || this.busy;
-    this.el.apply.disabled = !dirty || this.busy || !hasText;
+    this.el.save.disabled = !dirty || this.busy || !hasText || !this.saveable;
+    this.el.search.disabled = this.busy;
     this.el.validate.disabled = this.busy || !hasText;
     this.el.copy.disabled = !hasText;
     this.el.load.disabled = this.busy;

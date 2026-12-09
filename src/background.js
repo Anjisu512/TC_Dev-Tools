@@ -17,7 +17,7 @@ chrome.runtime.onInstalled.addListener((details) => {
   if (details.reason === 'install') {
     chrome.storage.sync.set({
       theme: 'light',
-      version: '0.4.1'
+      version: '0.5.1'
     });
   }
 });
@@ -206,9 +206,8 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     return true;
   }
 
-  if (request.type === 'GET_XRT' || request.type === 'SET_XRT') {
+  if (request.type === 'GET_XRT' || request.type === 'SET_XRT' || request.type === 'SAVE_XRT' || request.type === 'SEARCH_XRT' || request.type === 'GET_SUMMARY_XML' || request.type === 'BOM_LOAD' || request.type === 'BOM_RESET') {
     const targetTabId = request.tabId;
-    const isSet = request.type === 'SET_XRT';
 
     chrome.tabs.get(targetTabId, (tab) => {
       if (chrome.runtime.lastError || !tab) {
@@ -221,9 +220,13 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         return;
       }
 
-      const message = isSet
-        ? { type: 'SET_XRT', value: request.value }
-        : { type: 'GET_XRT' };
+      const message = request.type === 'SET_XRT' ? { type: 'SET_XRT', value: request.value }
+        : request.type === 'SAVE_XRT' ? { type: 'SAVE_XRT', value: request.value }
+        : request.type === 'SEARCH_XRT' ? { type: 'SEARCH_XRT', keyword: request.keyword || '' }
+        : request.type === 'GET_SUMMARY_XML' ? { type: 'GET_SUMMARY_XML' }
+        : request.type === 'BOM_LOAD' ? { type: 'BOM_LOAD', uid: request.uid || '' }
+        : request.type === 'BOM_RESET' ? { type: 'BOM_RESET' }
+        : { type: 'GET_XRT', datasetName: request.datasetName || '' };
       sendToContentScript(targetTabId, message, sendResponse);
     });
 

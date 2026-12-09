@@ -16,7 +16,7 @@
     <header class="panel-header">
       <div class="header-left">
         <h1 class="panel-title">TC DevTool</h1>
-        <span class="panel-version">v0.4.1</span>
+        <span class="panel-version">v0.5.1</span>
       </div>
       <div class="header-right">
         <span id="serverAddress" class="server-address" title="현재 접속 서버">연결 확인 중…</span>
@@ -42,6 +42,10 @@
       <button class="tab-btn" data-tab="xrt-viewer" title="현재 페이지의 XRT 보기·수정">
         <span class="tab-icon"><svg class="tab-svg" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2.5h8.5L19 7v13.5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-17a1 1 0 0 1 1-1z"/><path d="M14.5 2.5V7H19"/><path d="M8 11h8"/><path d="M8 14h8"/><path d="M8 17h5"/></svg></span>
         <span class="tab-label">XRT Viewer</span>
+      </button>
+      <button class="tab-btn" data-tab="bom-viewer" title="BOM 트리 보기">
+        <span class="tab-icon"><svg class="tab-svg" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="3" width="5" height="4" rx="0.8"/><path d="M7.5 5h2v14"/><path d="M9.5 5h2.5"/><path d="M9.5 12h2.5"/><path d="M9.5 19h2.5"/><rect x="12" y="3" width="9.5" height="4" rx="0.8"/><rect x="12" y="10" width="9.5" height="4" rx="0.8"/><rect x="12" y="17" width="9.5" height="4" rx="0.8"/></svg></span>
+        <span class="tab-label">BOM Viewer</span>
       </button>
     </nav>
 
@@ -97,20 +101,28 @@
         <div class="xrt-wrap">
           <div class="xrt-toolbar">
             <button type="button" class="card-btn" id="xrtLoad" title="페이지에서 XRT 다시 읽기">불러오기</button>
+            <button type="button" class="card-btn" id="xrtSearchToggle" aria-pressed="false" aria-controls="xrtSearchBox" title="스타일시트 검색 열기/닫기">검색</button>
             <button type="button" class="card-btn" id="xrtRevert" title="불러온 원본으로 되돌리기" disabled>되돌리기</button>
             <button type="button" class="card-btn" id="xrtValidate" title="형식(XML 또는 JSON) 검사">검사</button>
-            <button type="button" class="card-btn" id="xrtCopy" title="편집 영역 내용 복사">복사</button>
-            <button type="button" class="card-btn is-primary" id="xrtApply" title="수정한 XRT 를 페이지 ctx 에 적용" disabled>적용</button>
+            <button type="button" class="card-btn" id="xrtCopy" title="편집 영역 내용 복사">복사</button>            <button type="button" class="card-btn is-primary" id="xrtSave" title="수정한 XRT 를 서버에 저장 (saveXRT2)" disabled>저장</button>
           </div>
+          <div class="xrt-search" id="xrtSearchBox" hidden>
+            <input type="text" id="xrtDatasetInput" placeholder="스타일시트 이름 일부 (예: Awp0FolderSummary, 앞뒤 자동 검색)" aria-label="XRT 스타일시트 이름 검색" autocomplete="off" spellcheck="false">
+            <button type="button" class="card-btn" id="xrtSearch" title="입력한 이름으로 XRT 스타일시트를 찾는다">찾기</button>
+          </div>
+          <div class="xrt-candidates" id="xrtCandidates" hidden></div>
           <div class="xrt-meta">
             <span id="xrtKind" class="xrt-kind">-</span>
+            <span id="xrtName" class="xrt-name" hidden></span>
             <span id="xrtDirty" class="xrt-dirty" hidden>수정됨</span>
             <div class="xrt-seg" role="group" aria-label="보기 또는 편집">
               <button type="button" class="xrt-seg-btn is-active" data-mode="view" aria-pressed="true">보기</button>
               <button type="button" class="xrt-seg-btn" data-mode="edit" aria-pressed="false">편집</button>
             </div>
+            <button type="button" class="card-btn xrt-info-btn" id="xrtInfo" aria-pressed="false" aria-controls="xrtInfoBox" title="불러온 XRT 의 정보 보기" hidden>정보</button>
             <span id="xrtMsg" class="xrt-msg" role="status" aria-live="polite"></span>
           </div>
+          <div class="xrt-split" id="xrtSplit">
           <div class="xrt-code is-view" id="xrtCode">
             <div class="xrt-view" id="xrtView" role="region" aria-label="XRT 보기"></div>
             <div class="xrt-edit">
@@ -120,6 +132,41 @@
                 <textarea id="xrtEditor" class="xrt-editor" spellcheck="false" wrap="off" aria-label="XRT 편집 영역" placeholder="페이지에 XRT 가 없거나 아직 읽지 않았습니다. 불러오기를 누르세요."></textarea>
               </div>
             </div>
+          </div>
+          <div class="xrt-splitter" id="xrtSplitter" role="separator" aria-orientation="vertical" title="드래그: 너비 조절 · 더블클릭: 3:1 로 되돌리기" hidden></div>
+          <aside class="xrt-info-box" id="xrtInfoBox" hidden>
+            <section class="xrt-info-section">
+              <h3 class="xrt-info-title">XRT Info</h3>
+              <dl class="xrt-info-list" id="xrtInfoMain"></dl>
+            </section>
+            <section class="xrt-info-section">
+              <h3 class="xrt-info-title">Stylesheet Context</h3>
+              <dl class="xrt-info-list" id="xrtInfoCtx"></dl>
+            </section>
+          </aside>
+          </div>
+        </div>
+      </div>
+
+      <!-- BOM Viewer: 선택 객체의 BOM 을 트리로 보여 준다 (데이터 로딩 방식은 미정) -->
+      <div id="bom-viewer" class="tab-pane">
+        <div class="bom-wrap">
+          <div class="bom-toolbar is-open" id="bomToolbar">
+            <button type="button" class="tab-toolbar-toggle" id="bomToolbarToggle" aria-expanded="true" aria-controls="bomToolbarBody" title="검색 영역 접기">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
+            </button>
+            <div class="bom-toolbar-body" id="bomToolbarBody">
+              <input type="text" id="bomUidInput" class="bom-uid" placeholder="UID 입력 후 Enter" aria-label="BOM 최상위 객체 UID" autocomplete="off" spellcheck="false">
+              <button type="button" class="card-btn is-icon" id="bomSearch" title="UID 로 BOM 검색" aria-label="BOM 검색"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.6"/><path d="M10.4 10.4 14 14"/></svg></button>
+              <button type="button" class="card-btn" id="bomExpand" title="트리 전체 펼치기">전체펼치기</button>
+              <button type="button" class="card-btn" id="bomCollapse" title="트리 전체 접기">전체접기</button>
+              <button type="button" class="card-btn" id="bomReset" title="검색 전 상태로 되돌리고 서버 BOM 창과 캐시 정리">초기화</button>
+              <span id="bomMsg" class="bom-msg" role="status" aria-live="polite"></span>
+            </div>
+          </div>
+          <div class="bom-tree" id="bomTree" role="tree" aria-label="BOM 트리">
+            <p class="bom-empty">BOM 데이터를 아직 불러오지 않았습니다.</p>
+            <p class="bom-empty">BOM 데이터 조회 시 모든 Level 의 BOM 구조를 불러오기 때문에 시간이 다소 걸립니다.</p>
           </div>
         </div>
       </div>
@@ -226,6 +273,7 @@
 
   <!-- 메인 로직 -->
   <script src="/src/xrt-viewer.js"></script>
+  <script src="/src/bom-viewer.js"></script>
   <script src="/src/panel.js"></script>
 </body>
 </html>
