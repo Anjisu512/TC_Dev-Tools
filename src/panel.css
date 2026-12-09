@@ -1869,37 +1869,192 @@ body {
   font-weight: 600;
 }
 
-.xrt-editor {
+.xrt-msg {
   flex: 1;
-  min-height: 120px;
-  width: 100%;
-  box-sizing: border-box;
-  resize: none;
-  padding: 8px 10px;
-  background: var(--bg-secondary);
-  color: var(--text-primary);
-  border: 1px solid var(--border-color);
-  border-radius: 6px;
-  font-family: 'Cascadia Code', Consolas, 'Courier New', monospace;
-  font-size: 12px;
-  line-height: 1.5;
-  white-space: pre;
-  overflow: auto;
-  outline: none;
-  tab-size: 2;
-}
-
-.xrt-editor:focus {
-  border-color: var(--accent);
-}
-
-.xrt-status {
-  min-height: 16px;
-  font-size: 11px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
   color: var(--text-secondary);
 }
 
-.xrt-status .is-error,
-#xrtMsg.is-error {
+.xrt-msg.is-error {
   color: var(--color-error);
+  font-weight: 600;
 }
+
+/* 보기 · 편집 전환 */
+.xrt-seg {
+  display: inline-flex;
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.xrt-seg-btn {
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 10px;
+  cursor: pointer;
+}
+
+.xrt-seg-btn.is-active {
+  background: var(--bg-tertiary);
+  color: var(--accent);
+}
+
+/* 코드 영역 (보기 · 편집 공통 글꼴과 줄 높이) */
+.xrt-code {
+  --xt-tag: #56b6c2;
+  --xt-attr: #d19a66;
+  --xt-val: #98c379;
+  --xt-cmt: #7f8898;
+  --xt-pi: #c678dd;
+  --xt-p: #8b93a4;
+  flex: 1;
+  min-height: 160px;
+  display: flex;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--bg-secondary);
+  overflow: hidden;
+  font-family: 'Cascadia Code', Consolas, 'Courier New', monospace;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+:root.light-mode .xrt-code {
+  --xt-tag: #0e7490;
+  --xt-attr: #b45309;
+  --xt-val: #15803d;
+  --xt-cmt: #6b7280;
+  --xt-pi: #7c3aed;
+  --xt-p: #6b7280;
+}
+
+.xrt-code .xt-tag { color: var(--xt-tag); font-weight: 600; }
+.xrt-code .xt-attr { color: var(--xt-attr); }
+.xrt-code .xt-val { color: var(--xt-val); }
+.xrt-code .xt-cmt { color: var(--xt-cmt); font-style: italic; }
+.xrt-code .xt-pi { color: var(--xt-pi); }
+.xrt-code .xt-p { color: var(--xt-p); }
+.xrt-code .xt-txt { color: var(--text-primary); }
+
+.xrt-code.is-view .xrt-edit { display: none; }
+.xrt-code.is-edit .xrt-view { display: none; }
+
+/* 보기 */
+.xrt-view {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  padding: 6px 0;
+  color: var(--text-primary);
+}
+
+.xrt-row {
+  display: flex;
+  align-items: flex-start;
+  white-space: pre;
+}
+
+.xrt-ln {
+  flex: 0 0 44px;
+  padding-right: 8px;
+  text-align: right;
+  color: var(--text-tertiary);
+  user-select: none;
+}
+
+.xrt-fold,
+.xrt-fold-gap {
+  flex: 0 0 18px;
+  font: inherit;
+  line-height: inherit;
+}
+
+.xrt-fold {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--text-secondary);
+  cursor: pointer;
+  user-select: none;
+}
+
+.xrt-fold:hover { color: var(--accent); }
+
+.xrt-code-line {
+  flex: 1;
+  min-width: 0;
+  padding-right: 12px;
+}
+
+.xrt-ellipsis {
+  margin-left: 4px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--bg-tertiary);
+  color: var(--text-secondary);
+}
+
+/* 편집: 색상 표시 위에 입력 영역을 겹친다 (글자는 투명, 커서만 보인다) */
+.xrt-edit {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+}
+
+.xrt-gutter {
+  flex: 0 0 44px;
+  overflow: hidden;
+  padding: 6px 8px 6px 0;
+  box-sizing: border-box;
+  text-align: right;
+  white-space: pre;
+  color: var(--text-tertiary);
+  background: var(--bg-tertiary);
+  border-right: 1px solid var(--border-color);
+  user-select: none;
+}
+
+.xrt-stack {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.xrt-hl,
+.xrt-editor {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: 6px 12px;
+  border: 0;
+  box-sizing: border-box;
+  font: inherit;
+  line-height: inherit;
+  white-space: pre;
+  tab-size: 2;
+  overflow: auto;
+}
+
+.xrt-hl {
+  overflow: hidden;
+  pointer-events: none;
+  color: var(--text-primary);
+}
+
+.xrt-editor {
+  resize: none;
+  outline: none;
+  background: transparent;
+  color: transparent;
+  caret-color: var(--text-primary);
+}
+
+.xrt-editor::selection { background: rgba(var(--accent-rgb), 0.3); }

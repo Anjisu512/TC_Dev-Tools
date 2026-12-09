@@ -316,10 +316,11 @@
         resolve(event.data);
       };
 
+      // SOA 호출 3개가 순서대로 도므로 Find 조회보다 넉넉한 시간을 준다
       const timer = setTimeout(() => {
         window.removeEventListener('message', onReply);
         resolve(undefined);
-      }, ALL_PROPS_TIMEOUT_MS);
+      }, 120000);
 
       window.addEventListener('message', onReply);
       window.postMessage({ source: 'tc-devtools-content', type, requestId, ...extra }, '*');
@@ -412,7 +413,7 @@
       requestXrtFromPage('GET_XRT').then((reply) => {
         if (reply === undefined) sendResponse({ xrt: { error: 'Page bridge not responding' } });
         else if (reply.error) sendResponse({ xrt: { error: reply.error } });
-        else sendResponse({ xrt: { success: true, value: reply.xrt, kind: reply.kind } });
+        else sendResponse({ xrt: { success: true, value: reply.xrt, kind: reply.kind, source: reply.source, warning: reply.warning } });
       });
       return true;
     }

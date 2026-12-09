@@ -30,7 +30,8 @@
    * 그때는 JSON 으로 정리한 값을 다시 보내서 응답이 끊기지 않게 한다.
    */
   function sendReply(requestId, payload) {
-    const message = (body) => ({ source: 'tc-devtools-page', requestId, ...body });
+    // 시스템 필드(source, requestId)는 본문 뒤에 둔다. 본문의 source 값(예: XRT 출처 'soa')이 덮어쓰면 응답이 버려진다.
+    const message = (body) => ({ ...body, source: 'tc-devtools-page', requestId });
     try {
       window.postMessage(message(payload), '*');
     } catch (error) {
@@ -559,7 +560,122 @@
   });
 
   // ── XRT Viewer: 현재 페이지 ctx 의 xrt 읽기 / 쓰기 ──
-  // GET_XRT: appCtx.getCtx('xrt') 값을 그대로 돌려준다 (문자열이면 XML 로 보고, 객체면 JSON 으로 본다)
+  // ── AW Inspector 와 같은 SOA 3개로 XRT 읽기 ──
+  // 순서: getStyleSheet2 → getDeclarativeStyleSheets → getUnprocessedXRT2 (마지막 응답에서 XRT 를 찾는다)
+  const XRT_SOA = {
+    styleSheet: { service: 'Internal-AWS2-2016-03-DataManagement', op: 'getStyleSheet2' },
+    declarative: { service: 'Internal-AWS2-2016-12-DataManagement', op: 'getDeclarativeStyleSheets' },
+    xrt: { service: 'Internal-AWS2-2024-06-DataManagement', op: 'getUnprocessedXRT2' }
+  };
+
+  function xrtClientContext() {
+    return {
+      'ActiveWorkspace:Location': 'com.siemens.splm.clientfx.tcui.xrt.showObjectLocation',
+      'ActiveWorkspace:SubLocation': 'com.siemens.splm.client.occmgmt:OccurrenceManagementSubLocation',
+      isRedLineMode: '',
+      stickyPage: 'false',
+      useWalker: 'true'
+    };
+  }
+
+  // 선택된 객체(uid, type)를 AW Inspector 요청 본문 형식에 넣는다
+  function buildXrtInputs(selected) {
+    const businessObject = { uid: selected.uid, type: selected.type };
+    return {
+      styleSheet: {
+        processEntireXRT: false,
+        input: [{
+          businessObject,
+          businessObjectType: selected.type,
+          styleSheetType: 'SUMMARY',
+          clientContext: xrtClientContext(),
+          targetPage: '',
+          styleSheetLastModDate: ''
+        }]
+      },
+      declarative: {
+        processEntireXRT: false,
+        input: [{
+          targetPage: 'tc_xrt_Content',
+          businessObject,
+          clientContext: xrtClientContext(),
+          businessObjectType: selected.type,
+          styleSheetLastModDate: '',
+          styleSheetType: 'SUMMARY'
+        }]
+      },
+      xrt: {
+        businessObject,
+        type: 'H8HDHYPartRevision',
+        stylesheetType: 'SUMMARY',
+        preferenceLocation: 'Site',
+        client: 'AWC',
+        location: 'showObjectLocation',
+        sublocation: 'OccurrenceManagementSubLocation',
+        datasetName: ''
+      }
+    };
+  }
+
+  // 응답 안에서 XML 문자열을 찾는다 (키 이름에 xrt 가 들어간 곳을 먼저 본다)
+  function findXrtText(node, depth = 0) {
+    if (node === null || node === undefined || depth > 8) return null;
+    if (typeof node === 'string') return /^\s*</.test(node) && node.length > 20 ? node : null;
+    if (typeof node !== 'object') return null;
+
+    const entries = Object.entries(node).sort(([a], [b]) => Number(/xrt/i.test(b)) - Number(/xrt/i.test(a)));
+    for (const [, value] of entries) {
+      const found = findXrtText(value, depth + 1);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  // 읽기: getUnprocessedXRT2 한 번만 호출한다. 응답의 dsInfo.xrt 가 XRT XML 전체다.
+  async function loadXrtFromSoa(selected) {
+    const soa = await ensureSoa();
+    const post = soa.postUnchecked || soa.post;
+    if (!post) throw new Error('SOA post method is not available');
+
+    const inputs = buildXrtInputs(selected);
+    let response;
+    try {
+      response = await post.call(soa, XRT_SOA.xrt.service, XRT_SOA.xrt.op, inputs.xrt);
+    } catch (callError) {
+      throw new Error(`${XRT_SOA.xrt.op} 실패: ${callError?.message || callError}`);
+    }
+
+    const xml = response?.dsInfo?.xrt;
+    if (typeof xml === 'string' && xml.trim()) return { xrt: xml, kind: 'string', source: 'soa' };
+
+    // dsInfo.xrt 가 없으면 응답 안에서 '<' 로 시작하는 XML 문자열을 찾고, 그래도 없으면 응답을 JSON 으로 보여 준다
+    const text = findXrtText(response);
+    if (text) return { xrt: text, kind: 'string', source: 'soa' };
+
+    const keys = Object.keys(response || {}).join(', ') || '(없음)';
+    return {
+      xrt: toPlain(response) ?? null,
+      kind: 'object',
+      source: 'soa',
+      warning: `dsInfo.xrt 를 찾지 못해 응답을 표시합니다 (최상위 키: ${keys})`
+    };
+  }
+
+  // 편집용(예정): getStyleSheet2, getDeclarativeStyleSheets 호출. 읽기 경로에서는 호출하지 않는다.
+  // 편집(저장) 시 쓰는 요약 dataset: dsInfo.datasetObject = { uid: 'AoFAAEYqJ3uLkA', className: 'Dataset', type: 'XMLRenderingStylesheet' }
+  // 편집 기능이 이 두 서비스를 필요로 하면 이 함수를 쓴다.
+  async function loadStyleSheetsForEdit(selected) {
+    const soa = await ensureSoa();
+    const post = soa.postUnchecked || soa.post;
+    if (!post) throw new Error('SOA post method is not available');
+
+    const inputs = buildXrtInputs(selected);
+    const styleSheet = await post.call(soa, XRT_SOA.styleSheet.service, XRT_SOA.styleSheet.op, inputs.styleSheet);
+    const declarative = await post.call(soa, XRT_SOA.declarative.service, XRT_SOA.declarative.op, inputs.declarative);
+    return { styleSheet, declarative };
+  }
+
+  // GET_XRT: 선택 객체가 있으면 SOA 로 읽고, 없거나 실패하면 appCtx.getCtx('xrt') 값을 쓴다
   window.addEventListener('message', async (event) => {
     if (event.source !== window) return;
 
@@ -569,8 +685,30 @@
     let reply;
     try {
       const { appCtx } = await ensureServices();
-      const raw = appCtx.getCtx?.('xrt');
-      reply = { xrt: toPlain(raw) ?? null, kind: raw === undefined ? 'undefined' : typeof raw };
+      const selected = appCtx.getCtx?.('selected');
+
+      if (selected?.uid) {
+        try {
+          reply = await loadXrtFromSoa({ uid: selected.uid, type: selected.type || '' });
+        } catch (soaError) {
+          // SOA 실패 시 ctx 값으로 대신 보여 주고, 원인을 경고로 남긴다
+          const raw = appCtx.getCtx?.('xrt');
+          reply = {
+            xrt: toPlain(raw) ?? null,
+            kind: raw === undefined ? 'undefined' : typeof raw,
+            source: 'ctx',
+            warning: `SOA 호출 실패: ${soaError?.message || soaError}`
+          };
+        }
+      } else {
+        const raw = appCtx.getCtx?.('xrt');
+        reply = {
+          xrt: toPlain(raw) ?? null,
+          kind: raw === undefined ? 'undefined' : typeof raw,
+          source: 'ctx',
+          warning: '선택된 객체가 없어 ctx 값을 표시합니다'
+        };
+      }
     } catch (error) {
       reply = { xrt: null, error: error?.message || String(error) };
     }

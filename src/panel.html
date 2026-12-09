@@ -105,11 +105,22 @@
           <div class="xrt-meta">
             <span id="xrtKind" class="xrt-kind">-</span>
             <span id="xrtDirty" class="xrt-dirty" hidden>수정됨</span>
+            <div class="xrt-seg" role="group" aria-label="보기 또는 편집">
+              <button type="button" class="xrt-seg-btn is-active" data-mode="view" aria-pressed="true">보기</button>
+              <button type="button" class="xrt-seg-btn" data-mode="edit" aria-pressed="false">편집</button>
+            </div>
+            <span id="xrtMsg" class="xrt-msg" role="status" aria-live="polite"></span>
           </div>
-          <textarea id="xrtEditor" class="xrt-editor" spellcheck="false" aria-label="XRT 편집 영역" placeholder="페이지에 XRT 가 없거나 아직 읽지 않았습니다. 불러오기를 누르세요."></textarea>
-          <footer class="xrt-status">
-            <span id="xrtMsg"></span>
-          </footer>
+          <div class="xrt-code is-view" id="xrtCode">
+            <div class="xrt-view" id="xrtView" role="region" aria-label="XRT 보기"></div>
+            <div class="xrt-edit">
+              <div class="xrt-gutter" id="xrtGutter" aria-hidden="true"></div>
+              <div class="xrt-stack">
+                <pre class="xrt-hl" id="xrtHl" aria-hidden="true"></pre>
+                <textarea id="xrtEditor" class="xrt-editor" spellcheck="false" wrap="off" aria-label="XRT 편집 영역" placeholder="페이지에 XRT 가 없거나 아직 읽지 않았습니다. 불러오기를 누르세요."></textarea>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
 
